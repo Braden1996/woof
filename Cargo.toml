@@ -3,7 +3,7 @@ members = ["packages/woof-core", "packages/woof-cli"]
 resolver = "3"
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.90"
 license = "MIT"
@@ -33,7 +33,7 @@ must_use_candidate = "allow"
 struct_excessive_bools = "allow"
 
 [workspace.dependencies]
-woof-core = { version = "0.1.0", path = "packages/woof-core" }
+woof-core = { version = "0.2.0", path = "packages/woof-core" }
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
 criterion = "0.5"
