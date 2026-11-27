@@ -1,7 +1,7 @@
 {
   "$schema": "./.sergeant/schema.json",
   "plugins": ["rust"],
-  "packages": ["crates/*"],
+  "packages": ["packages/*"],
   "rust": {
     "cache": "local",
   },

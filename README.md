@@ -50,7 +50,7 @@ Build from source with [Rust](https://rustup.rs) (1.85+):
 ```sh
 git clone https://github.com/Braden1996/woof
 cd woof
-cargo install --path crates/woof-cli
+cargo install --path packages/woof-cli
 ```
 
 Verify it is on your `PATH`:
@@ -207,7 +207,7 @@ When `"woof"` is enabled in `sergeant.jsonc`:
 
 ## Benchmarks
 
-`woof-core` includes a [Criterion](https://github.com/bheisler/criterion.rs) benchmark suite at [crates/woof-core/benches/core_bench.rs](crates/woof-core/benches/core_bench.rs) covering tree hashing, streaming SHA-256, `SHA256SUMS` parsing, safe zip extraction, hardlink vs. copy materialization, and lockfile round-trips.
+`woof-core` includes a [Criterion](https://github.com/bheisler/criterion.rs) benchmark suite at [packages/woof-core/benches/core_bench.rs](packages/woof-core/benches/core_bench.rs) covering tree hashing, streaming SHA-256, `SHA256SUMS` parsing, safe zip extraction, hardlink vs. copy materialization, and lockfile round-trips.
 
 Run it locally:
 

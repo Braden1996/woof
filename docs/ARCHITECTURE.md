@@ -47,7 +47,7 @@ It is purpose-built for modern multi-target Luau projects—especially non-Roblo
 woof/
 ├── Cargo.toml                  # Workspace manifest, strict clippy & rustc lints
 ├── docs/ARCHITECTURE.md        # This document
-└── crates/
+└── packages/
     ├── woof-core/              # Embeddable core library (usable directly by Sergeant)
     │   └── src/
     │       ├── error.rs        # Typed Result/Error hierarchy (thiserror)
