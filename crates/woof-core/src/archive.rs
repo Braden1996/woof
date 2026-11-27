@@ -59,7 +59,8 @@ impl ArchiveKind {
 }
 
 /// Validate an archive member path against zip-slip, absolute paths, Windows drive prefixes,
-/// and NUL-byte injection.
+/// Alternate Data Streams, reserved Windows device names, trailing dots/spaces, and NUL-byte
+/// injection.
 pub fn validate_archive_member_path(raw: &str, archive_name: &str) -> Result<PathBuf> {
     if raw.contains('\0') {
         return Err(WoofError::ArchiveSecurity {
@@ -96,6 +97,24 @@ pub fn validate_archive_member_path(raw: &str, archive_name: &str) -> Result<Pat
                 reason: format!("path traversal (`..`) rejected: '{raw}'"),
             });
         }
+        if part.contains(':') {
+            return Err(WoofError::ArchiveSecurity {
+                archive: archive_name.to_string(),
+                reason: format!("colon / Windows Alternate Data Stream rejected: '{raw}'"),
+            });
+        }
+        if part.ends_with('.') || part.ends_with(' ') {
+            return Err(WoofError::ArchiveSecurity {
+                archive: archive_name.to_string(),
+                reason: format!("trailing dot or space in path component rejected: '{raw}'"),
+            });
+        }
+        if is_windows_reserved_name(part) {
+            return Err(WoofError::ArchiveSecurity {
+                archive: archive_name.to_string(),
+                reason: format!("reserved Windows device name rejected: '{raw}'"),
+            });
+        }
         clean.push(part);
     }
 
@@ -110,6 +129,36 @@ pub fn validate_archive_member_path(raw: &str, archive_name: &str) -> Result<Pat
     }
 
     Ok(clean)
+}
+
+pub(crate) fn is_windows_reserved_name(component: &str) -> bool {
+    let stem = component.split('.').next().unwrap_or(component);
+    let upper = stem.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
 }
 
 /// Safely extract a `.zip` archive into `dest_dir` with zip-slip, symlink, and size guards.
@@ -137,8 +186,10 @@ pub fn extract_zip_safe(
         });
     }
 
-    // Pre-pass: validate all paths and security attributes before writing anything.
+    // Pre-pass: validate all paths, case-insensitive file collisions, and security attributes
+    // before writing anything to disk.
     let mut validated_paths = Vec::with_capacity(archive.len());
+    let mut seen_files_lower = std::collections::BTreeSet::new();
     for i in 0..archive.len() {
         let entry = archive.by_index(i).map_err(|e| WoofError::ArchiveExtract {
             archive: archive_name.clone(),
@@ -170,6 +221,20 @@ pub fn extract_zip_safe(
             }
         }
         let rel = validate_archive_member_path(&raw_name, &archive_name)?;
+        if !entry.is_dir() && !rel.as_os_str().is_empty() {
+            let folded = rel
+                .to_string_lossy()
+                .replace('\\', "/")
+                .to_ascii_lowercase();
+            if !seen_files_lower.insert(folded) {
+                return Err(WoofError::ArchiveSecurity {
+                    archive: archive_name,
+                    reason: format!(
+                        "duplicate or case-colliding file entry rejected: '{raw_name}'"
+                    ),
+                });
+            }
+        }
         validated_paths.push(rel);
     }
 
@@ -220,31 +285,7 @@ pub fn extract_tar_gz_safe(
 
     // If strip_prefix is requested, perform a quick validation & prefix scan first.
     let common_prefix = if strip_prefix {
-        let scan_file = File::open(archive_path).map_err(|e| WoofError::io(archive_path, e))?;
-        let mut scan_archive = TarArchive::new(GzDecoder::new(scan_file));
-        let mut paths = Vec::new();
-        for entry_res in scan_archive
-            .entries()
-            .map_err(|e| WoofError::ArchiveExtract {
-                archive: archive_name.clone(),
-                message: e.to_string(),
-            })?
-        {
-            let entry = entry_res.map_err(|e| WoofError::ArchiveExtract {
-                archive: archive_name.clone(),
-                message: e.to_string(),
-            })?;
-            let raw = entry
-                .path()
-                .map_err(|e| WoofError::ArchiveExtract {
-                    archive: archive_name.clone(),
-                    message: e.to_string(),
-                })?
-                .to_string_lossy()
-                .into_owned();
-            paths.push(validate_archive_member_path(&raw, &archive_name)?);
-        }
-        detect_single_top_dir(&paths)
+        scan_tar_gz_common_prefix(archive_path, &archive_name)?
     } else {
         None
     };
@@ -254,6 +295,7 @@ pub fn extract_tar_gz_safe(
 
     let mut file_count = 0usize;
     let mut total_bytes = 0u64;
+    let mut seen_files_lower = std::collections::BTreeSet::new();
 
     for entry_res in archive.entries().map_err(|e| WoofError::ArchiveExtract {
         archive: archive_name.clone(),
@@ -319,6 +361,17 @@ pub fn extract_tar_gz_safe(
             continue;
         }
 
+        let folded = rel
+            .to_string_lossy()
+            .replace('\\', "/")
+            .to_ascii_lowercase();
+        if !seen_files_lower.insert(folded) {
+            return Err(WoofError::ArchiveSecurity {
+                archive: archive_name,
+                reason: format!("duplicate or case-colliding file entry rejected: '{raw_path}'"),
+            });
+        }
+
         if let Some(parent) = out_path.parent() {
             fs::create_dir_all(parent).map_err(|e| WoofError::io(parent, e))?;
         }
@@ -328,6 +381,34 @@ pub fn extract_tar_gz_safe(
     }
 
     Ok(())
+}
+
+fn scan_tar_gz_common_prefix(archive_path: &Path, archive_name: &str) -> Result<Option<String>> {
+    let scan_file = File::open(archive_path).map_err(|e| WoofError::io(archive_path, e))?;
+    let mut scan_archive = TarArchive::new(GzDecoder::new(scan_file));
+    let mut paths = Vec::new();
+    for entry_res in scan_archive
+        .entries()
+        .map_err(|e| WoofError::ArchiveExtract {
+            archive: archive_name.to_string(),
+            message: e.to_string(),
+        })?
+    {
+        let entry = entry_res.map_err(|e| WoofError::ArchiveExtract {
+            archive: archive_name.to_string(),
+            message: e.to_string(),
+        })?;
+        let raw = entry
+            .path()
+            .map_err(|e| WoofError::ArchiveExtract {
+                archive: archive_name.to_string(),
+                message: e.to_string(),
+            })?
+            .to_string_lossy()
+            .into_owned();
+        paths.push(validate_archive_member_path(&raw, archive_name)?);
+    }
+    Ok(detect_single_top_dir(&paths))
 }
 
 /// Extract an archive or copy a raw file into `dest_dir`.

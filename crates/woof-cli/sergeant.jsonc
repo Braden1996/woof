@@ -1,0 +1,5 @@
+{
+  "name": "@woof/woof-cli",
+  "kind": "rust:bin",
+  "dependencies": ["@woof/woof-core"],
+}

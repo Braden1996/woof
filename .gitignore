@@ -1,6 +1,7 @@
 /target
 /luau_packages
 /.woof
+/.sergeant
 *.rs.bk
 .DS_Store
 Thumbs.db

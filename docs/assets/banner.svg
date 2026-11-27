@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="360" viewBox="0 0 1280 360" role="img" aria-labelledby="title desc">
+  <title id="title">woof — Package manager for Luau</title>
+  <desc id="desc">The woof wordmark beside a diagram showing woof.toml and woof.lock feeding a global SHA-256 content-addressed store, which links packages into luau_packages, .luaurc aliases, and .d.luau definitions.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0d1117"/>
+      <stop offset="1" stop-color="#151d30"/>
+    </linearGradient>
+    <radialGradient id="amberGlow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#f59e0b" stop-opacity="0.32"/>
+      <stop offset="1" stop-color="#f59e0b" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#ffffff" stroke-opacity="0.035"/>
+    </pattern>
+  </defs>
+
+  <rect width="1280" height="360" rx="22" fill="url(#bg)"/>
+  <rect width="1280" height="360" rx="22" fill="url(#grid)"/>
+
+  <!-- Emblem: crisp geometric package cube with stylized wolf ears -->
+  <g transform="translate(64, 92)">
+    <!-- Outer hexagon / crate -->
+    <polygon points="56,18 106,46 106,108 56,136 6,108 6,46" fill="#131b2e" stroke="#2dd4bf" stroke-width="4.5" stroke-linejoin="round"/>
+    <!-- Ears rising from top facets -->
+    <polyline points="20,38 14,6 44,24" fill="#131b2e" stroke="#f59e0b" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <polyline points="92,38 98,6 68,24" fill="#131b2e" stroke="#f59e0b" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- Inner crate seams / stylized face -->
+    <path d="M6 46 L56 74 L106 46" fill="none" stroke="#2dd4bf" stroke-width="3.5" stroke-linejoin="round" stroke-opacity="0.7"/>
+    <line x1="56" y1="74" x2="56" y2="136" stroke="#2dd4bf" stroke-width="3.5" stroke-opacity="0.7"/>
+    <!-- Eyes & snout dot -->
+    <circle cx="38" cy="54" r="4.5" fill="#f59e0b"/>
+    <circle cx="74" cy="54" r="4.5" fill="#f59e0b"/>
+    <polygon points="49,70 63,70 56,80" fill="#f59e0b"/>
+  </g>
+
+  <!-- Wordmark -->
+  <text x="206" y="182" fill="#f3f6fc" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="92" font-weight="800" letter-spacing="-2.5">woof</text>
+  <text x="210" y="232" fill="#aab6d3" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="26" font-weight="500">Package manager for Luau.</text>
+  <text x="210" y="282" fill="#6f7ea3" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Consolas, monospace" font-size="16">woof.toml  →  sha256 store  →  luau_packages/</text>
+
+  <!-- Architecture Flow Diagram (right side) -->
+  <g transform="translate(0, 6)">
+    <!-- Ambient glow behind store node -->
+    <circle cx="888" cy="172" r="76" fill="url(#amberGlow)"/>
+
+    <!-- Edges: Manifest/Lock -> CAS Store -->
+    <g fill="none" stroke-width="2.5" stroke-linecap="round">
+      <path d="M776 128 C 804 128, 804 172, 828 172" stroke="#5b6b94"/>
+      <path d="M776 216 C 804 216, 804 172, 828 172" stroke="#5b6b94"/>
+      <!-- Edges: CAS Store -> Materialized outputs -->
+      <path d="M948 172 C 992 172, 992 98, 1036 98" stroke="#2dd4bf" stroke-width="3"/>
+      <path d="M948 172 C 992 172, 992 172, 1036 172" stroke="#2dd4bf" stroke-width="3"/>
+      <path d="M948 172 C 992 172, 992 246, 1036 246" stroke="#f59e0b" stroke-width="3"/>
+    </g>
+
+    <!-- Left boxes: woof.toml & woof.lock -->
+    <g font-family="'JetBrains Mono', SFMono-Regular, Menlo, Consolas, monospace" font-size="14">
+      <rect x="636" y="102" width="140" height="52" rx="10" fill="#161f36" stroke="#3b496b" stroke-width="2"/>
+      <text x="706" y="126" fill="#e2e8f8" text-anchor="middle" font-weight="600">woof.toml</text>
+      <text x="706" y="144" fill="#7d8cb0" text-anchor="middle" font-size="11">deps + targets</text>
+
+      <rect x="636" y="190" width="140" height="52" rx="10" fill="#161f36" stroke="#3b496b" stroke-width="2"/>
+      <text x="706" y="214" fill="#e2e8f8" text-anchor="middle" font-weight="600">woof.lock</text>
+      <text x="706" y="232" fill="#7d8cb0" text-anchor="middle" font-size="11">pinned sha256</text>
+    </g>
+
+    <!-- Center node: Global CAS Store -->
+    <g font-family="'JetBrains Mono', SFMono-Regular, Menlo, Consolas, monospace">
+      <rect x="828" y="132" width="120" height="80" rx="14" fill="#2a1e09" stroke="#f59e0b" stroke-width="3"/>
+      <text x="888" y="164" fill="#fde68a" text-anchor="middle" font-size="15" font-weight="700">store/v1</text>
+      <text x="888" y="185" fill="#f59e0b" text-anchor="middle" font-size="11">blobs + trees</text>
+      <text x="888" y="201" fill="#b8842a" text-anchor="middle" font-size="10">sha256 verified</text>
+    </g>
+
+    <!-- Right boxes: Project outputs -->
+    <g font-family="'JetBrains Mono', SFMono-Regular, Menlo, Consolas, monospace" font-size="14">
+      <rect x="1036" y="72" width="194" height="52" rx="10" fill="#0e292b" stroke="#2dd4bf" stroke-width="2"/>
+      <text x="1133" y="96" fill="#99f6e4" text-anchor="middle" font-weight="600">luau_packages/</text>
+      <text x="1133" y="114" fill="#5ea9a4" text-anchor="middle" font-size="11">hardlinks + junctions</text>
+
+      <rect x="1036" y="146" width="194" height="52" rx="10" fill="#0e292b" stroke="#2dd4bf" stroke-width="2"/>
+      <text x="1133" y="170" fill="#99f6e4" text-anchor="middle" font-weight="600">.luaurc</text>
+      <text x="1133" y="188" fill="#5ea9a4" text-anchor="middle" font-size="11">synced @aliases</text>
+
+      <rect x="1036" y="220" width="194" height="52" rx="10" fill="#241c0d" stroke="#f59e0b" stroke-width="2"/>
+      <text x="1133" y="244" fill="#fde68a" text-anchor="middle" font-weight="600">.woof-graph.json</text>
+      <text x="1133" y="262" fill="#c79540" text-anchor="middle" font-size="11">.d.luau + metadata</text>
+    </g>
+
+    <!-- Bottom Legend -->
+    <g font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" fill="#7d8cb0">
+      <circle cx="654" cy="322" r="5" fill="#2a1e09" stroke="#f59e0b" stroke-width="2"/>
+      <text x="666" y="327">verified once in global cache</text>
+      <circle cx="868" cy="322" r="5" fill="#0e292b" stroke="#2dd4bf" stroke-width="2"/>
+      <text x="880" y="327">hardlinked into workspaces</text>
+      <circle cx="1074" cy="322" r="5" fill="#161f36" stroke="#5b6b94" stroke-width="2"/>
+      <text x="1086" y="327">no postinstall scripts</text>
+    </g>
+  </g>
+</svg>

@@ -384,10 +384,17 @@ impl DependencySpec {
         }
 
         if let Some(url) = &self.url {
-            if url.trim().is_empty() {
+            let trimmed = url.trim();
+            if trimmed.is_empty()
+                || !(trimmed.starts_with("https://")
+                    || trimmed.starts_with("http://")
+                    || trimmed.starts_with("file://"))
+            {
                 return Err(WoofError::ManifestInvalid {
                     path: manifest_path.to_path_buf(),
-                    message: format!("url dependency '{alias}' cannot have an empty `url`"),
+                    message: format!(
+                        "url dependency '{alias}' must start with `https://`, `http://`, or `file://`"
+                    ),
                 });
             }
             let sha256 = self
@@ -397,7 +404,7 @@ impl DependencySpec {
                 .map(normalize_sha256)
                 .transpose()?;
             return Ok(DependencySource::Url {
-                url: url.clone(),
+                url: trimmed.to_string(),
                 sha256,
                 checksums: self.checksums.clone(),
             });
@@ -512,6 +519,8 @@ fn validate_alias(manifest_path: &Path, alias: &str) -> Result<()> {
         || alias == ".."
         || alias == ".woof"
         || alias.starts_with('.')
+        || alias.ends_with('.')
+        || crate::archive::is_windows_reserved_name(alias)
         || !alias
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
@@ -519,7 +528,7 @@ fn validate_alias(manifest_path: &Path, alias: &str) -> Result<()> {
         return Err(WoofError::ManifestInvalid {
             path: manifest_path.to_path_buf(),
             message: format!(
-                "invalid dependency alias '{alias}': must contain only ASCII alphanumerics, `_`, `-`, or `.` and not start with `.`"
+                "invalid dependency alias '{alias}': must contain only ASCII alphanumerics, `_`, `-`, or `.`, not start/end with `.`, and not be a reserved device name"
             ),
         });
     }
@@ -572,6 +581,14 @@ fn validate_manifest_relpath(manifest_path: &Path, field: &str, rel: &str) -> Re
             path: manifest_path.to_path_buf(),
             message: format!("{field} '{rel}' must be a relative path"),
         });
+    }
+    for part in normalized.split('/') {
+        if part.contains(':') || crate::archive::is_windows_reserved_name(part) {
+            return Err(WoofError::ManifestInvalid {
+                path: manifest_path.to_path_buf(),
+                message: format!("{field} '{rel}' contains a disallowed path component '{part}'"),
+            });
+        }
     }
     for comp in Path::new(&normalized).components() {
         match comp {

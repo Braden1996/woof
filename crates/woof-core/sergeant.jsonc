@@ -1,0 +1,4 @@
+{
+  "name": "@woof/woof-core",
+  "kind": "rust:lib",
+}

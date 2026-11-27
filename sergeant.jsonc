@@ -1,0 +1,12 @@
+{
+  "$schema": "./.sergeant/schema.json",
+  "plugins": ["rust"],
+  "packages": ["crates/*"],
+  "rust": {
+    "cache": "local",
+  },
+  "boundaries": {
+    "noUnitCycles": true,
+    "layers": [["@woof/woof-core"], ["@woof/woof-cli"]],
+  },
+}

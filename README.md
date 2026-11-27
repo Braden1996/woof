@@ -1,58 +1,243 @@
-# woof
+<p align="center">
+  <img src="docs/assets/banner.svg" alt="woof — Package manager for Luau" width="100%">
+</p>
 
-A standalone, hyper-fast, reliable, and secure **Luau package manager** written in Rust.
+<h3 align="center">A standalone package manager for Luau projects.</h3>
 
-`woof` is designed for multi-target Luau projects (`luau`, `lune`, `wow`, `roblox`), featuring:
+<p align="center">
+  Pin GitHub release archives, raw <code>.d.luau</code> type definitions, and local workspace packages in <code>woof.toml</code>.<br>
+  Verify everything with SHA-256, cache once in a shared store, and link cleanly into <code>luau_packages/</code>.
+</p>
 
-- **Pinned GitHub release archives & multi-file assets** (`.zip`, `.tar.gz`, raw `.d.luau` / `.json` assets) with explicit SHA-256 or automatic `SHA256SUMS` verification
-- **Local path & workspace member dependencies** with transitive resolution and cycle detection
-- **Global Content-Addressable Store (CAS)** (`%LOCALAPPDATA%\woof\store\v1` on Windows, `$XDG_CACHE_HOME/woof/store/v1` on Linux, `~/Library/Caches/woof/store/v1` on macOS)
-- **Zero-copy hardlink + Windows junction materialization** (`luau_packages/.woof/pkgs/` + `luau_packages/<alias>`), with strict Windows junction/reparse-point-safe cleanup
-- **Security by default**: zero arbitrary postinstall scripts, streaming SHA-256 verification (fail-closed), zip-slip / path-traversal / symlink / zip-bomb extraction guards, and `unsafe_code = "forbid"`
-- **First-class Luau & Sergeant interoperability**: deterministic `luau_packages/.woof-graph.json`, non-destructive `.luaurc` alias synchronization, and first-class `.d.luau` type-definition packages
-- **Deterministic CI workflows**: `woof install --frozen --offline` and `woof check`
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2dd4bf" alt="MIT License"></a>
+  <a href="docs/ARCHITECTURE.md"><img src="https://img.shields.io/badge/docs-architecture-f59e0b" alt="Architecture"></a>
+</p>
 
-## Quick Start
+```console
+$ woof init --name my-addon --kind addon --target wow
+Initialized woof.toml
 
-```sh
-# Initialize a new woof.toml
-woof init --name my-addon --kind addon --target wow
+$ woof install
+Installed 3 package(s) (3 direct, 1 .d.luau definition(s))
+Synced aliases -> .luaurc
 
-# Resolve & lock dependencies
-woof lock
-
-# Install dependencies into luau_packages/ and sync .luaurc
-woof install
-
-# Air-gapped CI install from warm cache
-woof install --frozen --offline
-
-# Verify lockfile and materialized tree integrity
-woof check
-
-# Junction-safe project cleanup & CAS garbage collection
-woof clean
-woof store prune
+$ woof check
+OK: verified woof.lock and 3 materialized package tree(s)
 ```
 
-## Example `woof.toml`
+---
+
+## What is `woof`?
+
+If you write [Luau](https://luau.org/) outside of Roblox Studio—for example [Lune](https://lune-org.github.io/docs/) scripts, standalone Luau libraries, or World of Warcraft addons compiled down to Lua 5.1—dependency management usually ends up as a pile of scripts that download zips into `vendor/`, hand-edited `.luaurc` files, and copy-pasted `.d.luau` type declarations.
+
+`woof` replaces that glue with a single Rust CLI, modeled on the parts of `pnpm`, `uv`, and `cargo` that work well in day-to-day engineering:
+
+- **One manifest, one lockfile.** Declare dependencies in `woof.toml` and commit the deterministic `woof.lock`.
+- **Direct GitHub releases and raw files.** Pull pinned `.zip` or `.tar.gz` release assets, or multi-file raw releases (such as a standalone `.d.luau` type file plus JSON metadata) without needing a central package registry.
+- **Global cache with hardlinks.** Downloaded archives and extracted trees are verified by SHA-256 and stored once per machine. Projects link files from the cache instead of copying them into every checkout.
+- **No postinstall scripts.** Installing dependencies never executes arbitrary shell commands or Lua code from third-party packages.
+- **Safe `.luaurc` updates.** `woof` merges its own package aliases into `.luaurc` and leaves your existing settings (`languageMode`, manual aliases like `lune`, lint options) alone.
+- **Works with `luau-lsp`, `darklua`, and [Sergeant](https://github.com/Braden1996/sergeant).** Every install writes `luau_packages/.woof-graph.json`, giving editors, bundlers, and build tools the exact paths to installed packages and `.d.luau` type files.
+
+---
+
+## Install
+
+Build from source with [Rust](https://rustup.rs) (1.85+):
+
+```sh
+git clone https://github.com/Braden1996/woof
+cd woof
+cargo install --path crates/woof-cli
+```
+
+Verify it is on your `PATH`:
+
+```sh
+woof --version
+```
+
+---
+
+## Quick start
+
+### 1. Create `woof.toml`
+
+Run `woof init` or create `woof.toml` at your repository root:
 
 ```toml
 [package]
-name = "speedline"
+name = "my-app"
 version = "0.1.0"
-kind = "addon"
-target = "wow"
+kind = "addon"       # library | binary | types | addon
+target = "wow"       # luau | lune | wow | roblox
 entry = "src/init.luau"
 
+[luaurc]
+sync = true
+
 [dependencies]
+# Pinned GitHub release zip with explicit SHA-256; exposes `src/` as `@truemyth`
 truemyth = { github = "Braden1996/luau-true-myth", tag = "v0.1.0", asset = "luau-true-myth-0.1.0.zip", sha256 = "65ea1196c1a3019e20403c54355230d08ebde511790e38e1cec149835ad26d68", subpath = "src" }
-wow-types = { github = "Braden1996/wow-forever-luau-types", tag = "v0.6.0", kind = "types", target = "wow", definitions = ["wow-forever.d.luau"], assets = { "wow-forever.d.luau" = "d390010580ea6549b215888859045cc781a9552dd9a86569eed646fddbcaa213" } }
+
+# Pinned GitHub release where `sha256` is omitted: `woof` reads `SHA256SUMS` from the release and locks it
+forevermyth = { github = "Braden1996/wow-forever-myth", tag = "v0.5.0", asset = "wow-forever-myth-0.5.0.zip", subpath = "src", target = "wow" }
+
+# Type-only release with raw files (no zip wrapper) exporting `.d.luau` definitions
+wow-types = { github = "Braden1996/wow-forever-luau-types", tag = "v0.6.0", kind = "types", target = "wow", definitions = ["wow-forever.d.luau"], assets = { "wow-forever.d.luau" = "d390010580ea6549b215888859045cc781a9552dd9a86569eed646fddbcaa213", "api-shapes.json" = "e2fa0de9d2d936f5d844cc2a6c01aa77ac5cb8029c1cb9783449ce4d01a0ba24" } }
+
+# Local sibling or workspace package (supports transitive `woof.toml` dependencies)
+# shared = { path = "packages/shared", subpath = "src" }
 ```
 
-## Architecture
+Monorepos can also declare `[workspace] members = ["packages/*"]` so member dependencies resolve into a single workspace `woof.lock` and `luau_packages/`.
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the complete architecture blueprint, CAS store layout, security model, and comparison with `lux`, `pesde`, `wally`, `pnpm`, `uv`, and `cargo`.
+### 2. Install dependencies
+
+```sh
+woof install
+```
+
+This creates:
+
+- **`woof.lock`** — Canonical lockfile recording exact URLs, artifact SHA-256 hashes, extracted tree hashes, and transitive edges. Commit this file.
+- **`luau_packages/`** — Materialized packages linked from the global cache. Add this directory to `.gitignore`.
+- **`luau_packages/.woof-graph.json`** — Machine-readable list of installed packages, require aliases, and `.d.luau` definition paths.
+- **`.luaurc`** — Updated with `@alias` entries for direct library dependencies (type-only packages stay out of require aliases and go to `definitions` instead).
+
+### 3. CI and offline installs
+
+In CI, fail the build if `woof.lock` is out of sync with `woof.toml`:
+
+```sh
+woof install --frozen
+```
+
+If the machine already has a warm global cache (or a restored CI cache directory), you can install with networking disabled:
+
+```sh
+woof install --frozen --offline
+```
+
+To verify that installed files on disk still match `woof.lock`:
+
+```sh
+woof check
+```
+
+---
+
+## Commands
+
+| Command            | What it does                                                                                                                                                                                                  |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `woof init`        | Creates a starter `woof.toml` (`--name`, `--kind`, `--target`, `--workspace`, `--force`).                                                                                                                     |
+| `woof install`     | Resolves dependencies, verifies SHA-256, populates `luau_packages/`, writes `.woof-graph.json`, and updates `.luaurc`. Supports `--frozen`, `--offline`, `--dry-run`, and `--link-mode auto\|hardlink\|copy`. |
+| `woof lock`        | Resolves and updates `woof.lock` without changing `luau_packages/`. Supports `--offline`.                                                                                                                     |
+| `woof check`       | Verifies `woof.lock` matches `woof.toml` and re-hashes every materialized tree under `luau_packages/`.                                                                                                        |
+| `woof clean`       | Removes `luau_packages/` (safely detaching junctions/symlinks) and removes `woof`-managed aliases from `.luaurc`.                                                                                             |
+| `woof store prune` | Deletes unreferenced blobs and extracted trees from the global cache.                                                                                                                                         |
+| `woof store path`  | Prints the active global cache path.                                                                                                                                                                          |
+| `woof nuke`        | Runs `woof clean`; pass `--store` to also delete the entire global cache.                                                                                                                                     |
+
+Global flags accepted by every subcommand:
+
+- `-C, --manifest-dir <DIR>` — Run against a different project directory.
+- `--store-dir <DIR>` (or `WOOF_STORE_DIR`) — Override the global cache directory.
+
+---
+
+## How it works
+
+### Global content-addressed cache
+
+`woof` stores verified downloads and extracted package trees under:
+
+- **Windows:** `%LOCALAPPDATA%\woof\store\v1`
+- **Linux:** `$XDG_CACHE_HOME/woof/store/v1` (defaults to `~/.cache/woof/store/v1`)
+- **macOS:** `~/Library/Caches/woof/store/v1`
+
+Downloads stream directly to a temporary file while computing SHA-256. If the hash does not match `woof.toml`, `woof.lock`, or `SHA256SUMS`, the temporary file is deleted and the command fails. Verified files are renamed atomically into `blobs/sha256/`, extracted into `trees/sha256/`, and keyed by a canonical tree hash.
+
+### Project layout and Windows safety
+
+Inside a project, `woof` uses a `pnpm`-style layout:
+
+```text
+luau_packages/
+├── .woof/pkgs/<alias>@<tree-hash>/   # hardlinked from the global store (falls back to copy across volumes)
+├── <alias>/                          # Windows NTFS junction (or Unix symlink) -> .woof/pkgs/...
+└── .woof-graph.json                  # package metadata, aliases, and .d.luau paths
+```
+
+Using NTFS directory junctions on Windows means no Administrator privileges or Developer Mode are needed. When removing `luau_packages/` (`woof clean` or re-installs), `woof` checks reparse-point metadata before recursing so junctions are unlinked without touching local path dependency targets.
+
+### Archive extraction guards
+
+Before writing any file from a `.zip` or `.tar.gz` archive, `woof` rejects:
+
+- Path traversal (`..`), absolute paths, Windows drive prefixes (`C:\`), and NUL bytes
+- Windows Alternate Data Streams (`file:stream`), reserved device names (`CON`, `NUL`, `PRN`, `AUX`, `COM1`–`COM9`, `LPT1`–`LPT9`), and trailing dots/spaces
+- Symlinks, hardlinks, FIFOs, and device nodes inside archives
+- Case-insensitive filename collisions (such as `Init.luau` and `init.luau` in the same archive)
+- Decompression bombs via strict per-file (64 MiB), total-archive (256 MiB), and entry-count (20,000) limits
+
+### Using `woof` with Sergeant
+
+[Sergeant](https://github.com/Braden1996/sergeant) treats `woof` as its Luau dependency layer:
+
+- `sgt install [--frozen]` delegates to `woof install [--frozen]` when `woof.toml` is present.
+- Sergeant excludes `luau_packages/` from source formatting and linting (`stylua`, `selene`).
+- `luau-lsp` typechecks and Lua 5.1 builds read `luau_packages/.woof-graph.json` to load external `.d.luau` definitions, mount `luau_packages/` into isolated views, and include `woof.lock` in cache keys.
+- `sgt doctor [--fix]` checks that `luau_packages/.woof-graph.json` exists and matches `woof.lock`.
+
+---
+
+## Benchmarks
+
+`woof-core` includes a [Criterion](https://github.com/bheisler/criterion.rs) benchmark suite at [crates/woof-core/benches/core_bench.rs](crates/woof-core/benches/core_bench.rs) covering tree hashing, streaming SHA-256, `SHA256SUMS` parsing, safe zip extraction, hardlink vs. copy materialization, and lockfile round-trips.
+
+Run it locally:
+
+```sh
+cargo bench -p woof-core --bench core_bench
+```
+
+Baseline medians on Windows 11 (NTFS, Rust 1.100, release profile):
+
+| Benchmark                             |   Median | Notes                                             |
+| ------------------------------------- | -------: | ------------------------------------------------- |
+| `hash_directory_tree/10`              |   408 µs | 10 Luau files, canonical tree SHA-256             |
+| `hash_directory_tree/100`             |  3.16 ms | 100 Luau files                                    |
+| `hash_directory_tree/300`             | 10.18 ms | 300 Luau files                                    |
+| `sha256_file_1mb`                     |   513 µs | Streaming 64 KiB buffer (~1.95 GB/s)              |
+| `parse_sha256sums_50`                 |  11.6 µs | 50-line `SHA256SUMS` file                         |
+| `extract_zip_safe_50_files`           |  32.4 ms | Pre-pass security validation + bounded extraction |
+| `materialize_tree_100_files/hardlink` |  56.0 ms | Zero extra disk bytes on NTFS                     |
+| `materialize_tree_100_files/copy`     | 104.0 ms | Full physical copy baseline (~1.86× slower)       |
+| `lockfile_serialize_50_pkgs`          |   656 µs | Canonical sorted TOML output                      |
+| `lockfile_parse_50_pkgs`              |   555 µs | Parse + canonicalize 50 locked packages           |
+
+---
+
+## Development
+
+This repository uses [Sergeant](https://github.com/Braden1996/sergeant) (`sergeant.jsonc`) alongside standard Cargo commands:
+
+```sh
+# Format, lint, typecheck, and boundary checks via Sergeant
+sgt check
+sgt test
+
+# Or directly with Cargo
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+For design details, module boundaries, and how `woof` compares to `lux`, `pesde`, `wally`, `pnpm`, and `uv`, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## License
 
