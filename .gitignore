@@ -1,0 +1,6 @@
+/target
+/luau_packages
+/.woof
+*.rs.bk
+.DS_Store
+Thumbs.db

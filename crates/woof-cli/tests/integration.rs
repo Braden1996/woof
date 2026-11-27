@@ -1,0 +1,604 @@
+#![allow(clippy::expect_used, clippy::too_many_lines)]
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Write;
+use std::path::Path;
+use std::process::Command;
+use std::sync::Arc;
+
+use sha2::{Digest, Sha256};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use woof_core::emit::{GRAPH_FILENAME, WoofGraph};
+use woof_core::error::WoofError;
+use woof_core::link::{LinkMode, PACKAGES_DIR_NAME, is_reparse_or_symlink};
+use woof_core::lockfile::LOCKFILE_FILENAME;
+use woof_core::ops::{self, InitOptions, InstallOptions, LockOptions};
+use woof_core::{PackageKind, Store, TargetRuntime};
+use zip::write::SimpleFileOptions;
+
+/// Minimal zero-dependency async HTTP server for deterministic local tests.
+struct MockHttpServer {
+    base_url: String,
+    handle: tokio::task::JoinHandle<()>,
+}
+
+impl MockHttpServer {
+    async fn start(routes: BTreeMap<String, Vec<u8>>) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock http listener");
+        let addr = listener.local_addr().expect("local addr");
+        let routes = Arc::new(routes);
+
+        let handle = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let routes = Arc::clone(&routes);
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let Ok(n) = socket.read(&mut buf).await else {
+                        return;
+                    };
+                    if n == 0 {
+                        return;
+                    }
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let path = req
+                        .lines()
+                        .next()
+                        .and_then(|line| line.split_whitespace().nth(1))
+                        .unwrap_or("/");
+
+                    if let Some(body) = routes.get(path) {
+                        let header = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = socket.write_all(header.as_bytes()).await;
+                        let _ = socket.write_all(body).await;
+                    } else {
+                        let header = "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nnot found";
+                        let _ = socket.write_all(header.as_bytes()).await;
+                    }
+                    let _ = socket.shutdown().await;
+                });
+            }
+        });
+
+        Self {
+            base_url: format!("http://{addr}"),
+            handle,
+        }
+    }
+
+    fn stop(self) {
+        self.handle.abort();
+    }
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hex::encode(hasher.finalize())
+}
+
+fn build_zip_bytes(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let cursor = std::io::Cursor::new(Vec::new());
+    let mut writer = zip::ZipWriter::new(cursor);
+    for (name, data) in files {
+        writer
+            .start_file(*name, SimpleFileOptions::default())
+            .expect("start zip entry");
+        writer.write_all(data).expect("write zip entry");
+    }
+    writer.finish().expect("finish zip").into_inner()
+}
+
+#[tokio::test]
+async fn speedline_full_flow_github_assets_definitions_transitive_offline_and_determinism() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let store_dir = tmp.path().join("cas-store");
+    let project_dir = tmp.path().join("speedline");
+    fs::create_dir_all(&project_dir).expect("mkdir project");
+
+    // 1. Build mock `luau-true-myth` release zip.
+    let truemyth_zip = build_zip_bytes(&[
+        (
+            "woof.toml",
+            b"[package]\nname = \"luau-true-myth\"\nversion = \"0.1.0\"\nkind = \"library\"\ntarget = \"luau\"\nentry = \"src/init.luau\"\n",
+        ),
+        ("src/init.luau", b"return { Maybe = {}, Result = {} }\n"),
+    ]);
+    let truemyth_sha = sha256_hex(&truemyth_zip);
+
+    // 2. Build mock `wow-forever-luau-types` multi-file raw assets (no zip!).
+    let wow_d_luau = b"declare function GetTime(): number\n";
+    let api_shapes = b"{\"functions\":[\"GetTime\"]}\n";
+    let wow_d_sha = sha256_hex(wow_d_luau);
+    let api_shapes_sha = sha256_hex(api_shapes);
+
+    // Start server once routes are known — wait: wow-forever-myth's transitive woof.toml needs
+    // the server base_url, so let's bind a tiny helper or construct routes after knowing URL?
+    // Even simpler: wow-forever-myth declares a transitive dependency via a second zip with
+    // explicit URL/github_base_url, or we can test transitive resolution with local path + mock HTTP!
+    // Let's serve a pure helper zip whose sha256 is looked up from SHA256SUMS!
+    let helper_zip = build_zip_bytes(&[("src/init.luau", b"return { version = '0.5.0' }\n")]);
+    let helper_sha = sha256_hex(&helper_zip);
+    let helper_sums = format!("{helper_sha}  wow-forever-myth-0.5.0.zip\n");
+
+    let mut routes = BTreeMap::new();
+    routes.insert(
+        "/Braden1996/luau-true-myth/releases/download/v0.1.0/luau-true-myth-0.1.0.zip".to_string(),
+        truemyth_zip,
+    );
+    routes.insert(
+        "/Braden1996/wow-forever-myth/releases/download/v0.5.0/wow-forever-myth-0.5.0.zip"
+            .to_string(),
+        helper_zip,
+    );
+    routes.insert(
+        "/Braden1996/wow-forever-myth/releases/download/v0.5.0/SHA256SUMS".to_string(),
+        helper_sums.into_bytes(),
+    );
+    routes.insert(
+        "/Braden1996/wow-forever-luau-types/releases/download/v0.6.0/wow-forever.d.luau"
+            .to_string(),
+        wow_d_luau.to_vec(),
+    );
+    routes.insert(
+        "/Braden1996/wow-forever-luau-types/releases/download/v0.6.0/api-shapes.json".to_string(),
+        api_shapes.to_vec(),
+    );
+
+    let server = MockHttpServer::start(routes).await;
+
+    // Pre-existing user `.luaurc` with custom languageMode & user alias that MUST be preserved.
+    fs::write(
+        project_dir.join(".luaurc"),
+        "{\n  \"languageMode\": \"strict\",\n  \"aliases\": {\n    \"lune\": \"~/.lune/.typedefs/0.11.1/\"\n  }\n}\n",
+    )
+    .expect("write initial .luaurc");
+
+    let manifest_toml = format!(
+        r#"[package]
+name = "speedline"
+version = "0.1.0"
+kind = "addon"
+target = "wow"
+entry = "src/init.luau"
+
+[luaurc]
+sync = true
+
+[dependencies]
+truemyth = {{ github = "Braden1996/luau-true-myth", tag = "v0.1.0", asset = "luau-true-myth-0.1.0.zip", sha256 = "{truemyth_sha}", subpath = "src", github_base_url = "{base}" }}
+forevermyth = {{ github = "Braden1996/wow-forever-myth", tag = "v0.5.0", asset = "wow-forever-myth-0.5.0.zip", subpath = "src", target = "wow", github_base_url = "{base}" }}
+wow-types = {{ github = "Braden1996/wow-forever-luau-types", tag = "v0.6.0", kind = "types", target = "wow", definitions = ["wow-forever.d.luau"], github_base_url = "{base}", assets = {{ "wow-forever.d.luau" = "{wow_d_sha}", "api-shapes.json" = "{api_shapes_sha}" }} }}
+"#,
+        base = server.base_url
+    );
+    fs::write(project_dir.join("woof.toml"), manifest_toml).expect("write woof.toml");
+
+    let store = Store::open(store_dir.clone()).expect("open store");
+
+    // Dry run should NOT write luau_packages/ or woof.lock.
+    let dry = ops::install(
+        &project_dir,
+        &store,
+        InstallOptions {
+            frozen: false,
+            offline: false,
+            dry_run: true,
+            link_mode: LinkMode::Auto,
+        },
+    )
+    .await
+    .expect("dry-run install");
+    assert!(dry.dry_run);
+    assert_eq!(dry.package_count, 3);
+    assert!(!project_dir.join(PACKAGES_DIR_NAME).exists());
+    assert!(!project_dir.join(LOCKFILE_FILENAME).exists());
+
+    // Real install (resolves SHA256SUMS for forevermyth, verifies explicit hashes for truemyth & wow-types).
+    let report = ops::install(
+        &project_dir,
+        &store,
+        InstallOptions {
+            frozen: false,
+            offline: false,
+            dry_run: false,
+            link_mode: LinkMode::Auto,
+        },
+    )
+    .await
+    .expect("install succeeds");
+
+    assert_eq!(report.package_count, 3);
+    assert_eq!(report.direct_count, 3);
+    assert_eq!(report.definition_count, 1);
+
+    // Check materialized files & .d.luau export.
+    assert!(
+        project_dir
+            .join("luau_packages/truemyth/src/init.luau")
+            .is_file()
+    );
+    assert!(
+        project_dir
+            .join("luau_packages/forevermyth/src/init.luau")
+            .is_file()
+    );
+    assert!(
+        project_dir
+            .join("luau_packages/wow-types/wow-forever.d.luau")
+            .is_file()
+    );
+    assert!(
+        project_dir
+            .join("luau_packages/wow-types/api-shapes.json")
+            .is_file()
+    );
+
+    // Check `.woof-graph.json`.
+    let graph_raw = fs::read_to_string(project_dir.join(PACKAGES_DIR_NAME).join(GRAPH_FILENAME))
+        .expect("read graph");
+    let graph: WoofGraph = serde_json::from_str(&graph_raw).expect("parse graph");
+    assert_eq!(graph.schema_version, 1);
+    assert_eq!(
+        graph.definitions,
+        vec!["luau_packages/wow-types/wow-forever.d.luau"]
+    );
+    assert_eq!(
+        graph.aliases.get("truemyth").map(String::as_str),
+        Some("./luau_packages/truemyth/src")
+    );
+    assert_eq!(
+        graph.aliases.get("forevermyth").map(String::as_str),
+        Some("./luau_packages/forevermyth/src")
+    );
+    // Type-only package should NOT pollute require aliases.
+    assert!(!graph.aliases.contains_key("wow-types"));
+
+    // Check `.luaurc` preserved user settings & user alias.
+    let luaurc_val: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(project_dir.join(".luaurc")).expect("read luaurc"),
+    )
+    .expect("parse luaurc");
+    assert_eq!(luaurc_val["languageMode"], "strict");
+    assert_eq!(luaurc_val["aliases"]["lune"], "~/.lune/.typedefs/0.11.1/");
+    assert_eq!(
+        luaurc_val["aliases"]["truemyth"],
+        "./luau_packages/truemyth/src"
+    );
+
+    // Check lockfile determinism: re-running `woof lock` yields byte-for-byte identical `woof.lock`.
+    let lock_before =
+        fs::read_to_string(project_dir.join(LOCKFILE_FILENAME)).expect("read lock before");
+    ops::lock(&project_dir, &store, LockOptions { offline: false })
+        .await
+        .expect("re-lock");
+    let lock_after =
+        fs::read_to_string(project_dir.join(LOCKFILE_FILENAME)).expect("read lock after");
+    assert_eq!(lock_before, lock_after, "woof.lock must be deterministic");
+
+    // Verify `woof check` passes.
+    let check_report = ops::check(&project_dir, &store)
+        .await
+        .expect("check passes");
+    assert_eq!(check_report.verified_packages, 3);
+
+    // Shut down mock HTTP server completely and test OFFLINE + FROZEN install from warm CAS!
+    server.stop();
+
+    let clean_report = ops::clean(&project_dir, &store).expect("clean");
+    assert!(clean_report.removed_packages_dir);
+    assert!(!project_dir.join(PACKAGES_DIR_NAME).exists());
+
+    // `.luaurc` after clean must still preserve user alias `lune` and drop managed aliases.
+    let luaurc_cleaned: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(project_dir.join(".luaurc")).expect("read luaurc"),
+    )
+    .expect("parse luaurc");
+    assert_eq!(
+        luaurc_cleaned["aliases"]["lune"],
+        "~/.lune/.typedefs/0.11.1/"
+    );
+    assert!(luaurc_cleaned["aliases"].get("truemyth").is_none());
+
+    // Now install `--frozen --offline` with zero network!
+    let offline_report = ops::install(
+        &project_dir,
+        &store,
+        InstallOptions {
+            frozen: true,
+            offline: true,
+            dry_run: false,
+            link_mode: LinkMode::Auto,
+        },
+    )
+    .await
+    .expect("offline frozen warm-cache install must succeed");
+    assert_eq!(offline_report.package_count, 3);
+    assert!(
+        project_dir
+            .join("luau_packages/wow-types/wow-forever.d.luau")
+            .is_file()
+    );
+
+    // Verify `woof check` still passes after offline restore.
+    ops::check(&project_dir, &store)
+        .await
+        .expect("check passes after offline install");
+
+    // Cold offline install into a brand-new empty store MUST fail closed with OfflineCacheMiss.
+    let cold_store = Store::open(tmp.path().join("cold-store")).expect("open cold store");
+    let err = ops::install(
+        &project_dir,
+        &cold_store,
+        InstallOptions {
+            frozen: true,
+            offline: true,
+            dry_run: false,
+            link_mode: LinkMode::Auto,
+        },
+    )
+    .await
+    .expect_err("cold offline install must fail");
+    assert!(matches!(err, WoofError::OfflineCacheMiss { .. }));
+}
+
+#[tokio::test]
+async fn sha256_mismatch_fails_closed_without_polluting_cas_or_workspace() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let store = Store::open(tmp.path().join("store")).expect("open store");
+    let project_dir = tmp.path().join("proj");
+    fs::create_dir_all(&project_dir).expect("mkdir");
+
+    let payload = build_zip_bytes(&[("init.luau", b"return 'tampered'\n")]);
+    let mut routes = BTreeMap::new();
+    routes.insert("/pkg.zip".to_string(), payload);
+    let server = MockHttpServer::start(routes).await;
+
+    let wrong_sha = "0".repeat(64);
+    fs::write(
+        project_dir.join("woof.toml"),
+        format!(
+            "[package]\nname = \"proj\"\n\n[dependencies]\npkg = {{ url = \"{}/pkg.zip\", sha256 = \"{wrong_sha}\" }}\n",
+            server.base_url
+        ),
+    )
+    .expect("write manifest");
+
+    let err = ops::install(&project_dir, &store, InstallOptions::default())
+        .await
+        .expect_err("hash mismatch must fail closed");
+    assert!(matches!(err, WoofError::HashMismatch { .. }));
+    assert!(!project_dir.join(PACKAGES_DIR_NAME).exists());
+    assert!(!store.blob_path(&wrong_sha).exists());
+
+    server.stop();
+}
+
+#[tokio::test]
+async fn zip_slip_archive_rejected_during_install() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let store = Store::open(tmp.path().join("store")).expect("open store");
+    let project_dir = tmp.path().join("proj");
+    fs::create_dir_all(&project_dir).expect("mkdir");
+
+    let evil_zip = build_zip_bytes(&[("../escaped.luau", b"return 'pwned'\n")]);
+    let evil_sha = sha256_hex(&evil_zip);
+    let mut routes = BTreeMap::new();
+    routes.insert("/evil.zip".to_string(), evil_zip);
+    let server = MockHttpServer::start(routes).await;
+
+    fs::write(
+        project_dir.join("woof.toml"),
+        format!(
+            "[package]\nname = \"proj\"\n\n[dependencies]\nevil = {{ url = \"{}/evil.zip\", sha256 = \"{evil_sha}\" }}\n",
+            server.base_url
+        ),
+    )
+    .expect("write manifest");
+
+    let err = ops::install(&project_dir, &store, InstallOptions::default())
+        .await
+        .expect_err("zip-slip must be rejected");
+    assert!(matches!(err, WoofError::ArchiveSecurity { .. }));
+    assert!(!project_dir.join("escaped.luau").exists());
+    assert!(!tmp.path().join("escaped.luau").exists());
+
+    server.stop();
+}
+
+#[tokio::test]
+async fn windows_junction_safe_local_dep_install_clean_and_store_prune() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let store = Store::open(tmp.path().join("store")).expect("open store");
+
+    // Local sibling library with a transitive child library.
+    let child_dir = tmp.path().join("child-lib");
+    fs::create_dir_all(child_dir.join("src")).expect("mkdir child");
+    fs::write(
+        child_dir.join("woof.toml"),
+        "[package]\nname = \"child-lib\"\nversion = \"0.1.0\"\nentry = \"src/init.luau\"\n",
+    )
+    .expect("write child manifest");
+    fs::write(child_dir.join("src/init.luau"), "return { child = true }\n").expect("write child");
+
+    let parent_dir = tmp.path().join("parent-lib");
+    fs::create_dir_all(parent_dir.join("src")).expect("mkdir parent");
+    fs::write(
+        parent_dir.join("woof.toml"),
+        "[package]\nname = \"parent-lib\"\nversion = \"0.1.0\"\nentry = \"src/init.luau\"\n\n[dependencies]\nchild = { path = \"../child-lib\" }\n",
+    )
+    .expect("write parent manifest");
+    fs::write(
+        parent_dir.join("src/init.luau"),
+        "return { parent = true }\n",
+    )
+    .expect("write parent");
+
+    // Also add an unused orphan blob in the CAS store to verify `woof store prune`.
+    let (orphan_sha, orphan_path) = store
+        .put_blob_bytes("orphan", b"unused-bytes", None)
+        .expect("put orphan");
+    assert!(orphan_path.is_file());
+
+    let project_dir = tmp.path().join("app");
+    fs::create_dir_all(&project_dir).expect("mkdir app");
+    fs::write(
+        project_dir.join("woof.toml"),
+        "[package]\nname = \"app\"\n\n[dependencies]\nparent = { path = \"../parent-lib\", subpath = \"src\" }\n",
+    )
+    .expect("write app manifest");
+
+    let report = ops::install(&project_dir, &store, InstallOptions::default())
+        .await
+        .expect("install local + transitive");
+    assert_eq!(report.package_count, 2);
+    assert_eq!(report.direct_count, 1);
+
+    let link_path = project_dir.join("luau_packages/parent");
+    assert!(
+        is_reparse_or_symlink(&link_path).expect("reparse/symlink check"),
+        "expected junction/symlink at {}",
+        link_path.display()
+    );
+    assert!(link_path.join("src/init.luau").is_file());
+
+    // `woof clean` MUST remove `luau_packages/` without harming `../parent-lib`!
+    ops::clean(&project_dir, &store).expect("clean");
+    assert!(!project_dir.join(PACKAGES_DIR_NAME).exists());
+    assert!(
+        parent_dir.join("src/init.luau").is_file(),
+        "local path dependency target MUST remain intact after junction-safe clean"
+    );
+
+    // `woof store prune` MUST collect the unreferenced orphan blob.
+    let prune = ops::store_prune(&store).expect("prune");
+    assert_eq!(prune.removed_blobs, 1);
+    assert!(!store.blob_path(&orphan_sha).exists());
+}
+
+#[tokio::test]
+async fn detects_dependency_cycle_and_supports_workspace_members() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let store = Store::open(tmp.path().join("store")).expect("open store");
+
+    // 1. Cycle test: a -> b -> a
+    let a_dir = tmp.path().join("cycle-a");
+    let b_dir = tmp.path().join("cycle-b");
+    fs::create_dir_all(&a_dir).expect("mkdir a");
+    fs::create_dir_all(&b_dir).expect("mkdir b");
+    fs::write(
+        a_dir.join("woof.toml"),
+        "[package]\nname = \"a\"\n\n[dependencies]\nb = { path = \"../cycle-b\" }\n",
+    )
+    .expect("write a");
+    fs::write(
+        b_dir.join("woof.toml"),
+        "[package]\nname = \"b\"\n\n[dependencies]\na = { path = \"../cycle-a\" }\n",
+    )
+    .expect("write b");
+
+    let err = ops::lock(&a_dir, &store, LockOptions { offline: true })
+        .await
+        .expect_err("cycle must error");
+    assert!(matches!(err, WoofError::DependencyCycle(_)));
+
+    // 2. Workspace members test
+    let ws_root = tmp.path().join("ws");
+    let pkg_shared = ws_root.join("packages/shared");
+    let pkg_member = ws_root.join("packages/member-a");
+    fs::create_dir_all(pkg_shared.join("src")).expect("mkdir shared");
+    fs::create_dir_all(pkg_member.join("src")).expect("mkdir member");
+    fs::write(pkg_shared.join("src/init.luau"), "return 42\n").expect("write shared luau");
+    fs::write(
+        pkg_shared.join("woof.toml"),
+        "[package]\nname = \"shared\"\nentry = \"src/init.luau\"\n",
+    )
+    .expect("write shared toml");
+    fs::write(
+        pkg_member.join("woof.toml"),
+        "[package]\nname = \"member-a\"\n\n[dependencies]\nshared = { path = \"../shared\", subpath = \"src\" }\n",
+    )
+    .expect("write member toml");
+    fs::write(
+        ws_root.join("woof.toml"),
+        "[workspace]\nmembers = [\"packages/*\"]\n",
+    )
+    .expect("write root ws toml");
+
+    let install_res = ops::install(&ws_root, &store, InstallOptions::default())
+        .await
+        .expect("workspace install");
+    assert_eq!(install_res.package_count, 1);
+    assert!(ws_root.join("luau_packages/shared/src/init.luau").is_file());
+}
+
+#[test]
+fn cli_binary_init_and_store_path_smoke_test() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project_dir = tmp.path().join("my-addon");
+    let store_dir = tmp.path().join("store");
+    let bin = Path::new(env!("CARGO_BIN_EXE_woof"));
+
+    let out = Command::new(bin)
+        .args([
+            "-C",
+            project_dir.to_str().expect("utf8 path"),
+            "--store-dir",
+            store_dir.to_str().expect("utf8 path"),
+            "init",
+            "--name",
+            "my-addon",
+            "--kind",
+            "addon",
+            "--target",
+            "wow",
+        ])
+        .output()
+        .expect("run woof init");
+    assert!(
+        out.status.success(),
+        "woof init failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let toml_text = fs::read_to_string(project_dir.join("woof.toml")).expect("read woof.toml");
+    assert!(toml_text.contains("name = \"my-addon\""));
+    assert!(toml_text.contains("kind = \"addon\""));
+    assert!(toml_text.contains("target = \"wow\""));
+
+    // Verify `woof-core::ops::init` rejects overwrite without `--force`.
+    let dup = ops::init(
+        &project_dir,
+        &InitOptions {
+            name: Some("my-addon".to_string()),
+            kind: PackageKind::Addon,
+            target: TargetRuntime::Wow,
+            workspace: false,
+            force: false,
+        },
+    );
+    assert!(dup.is_err());
+
+    let store_path_out = Command::new(bin)
+        .args([
+            "--store-dir",
+            store_dir.to_str().expect("utf8 path"),
+            "store",
+            "path",
+        ])
+        .output()
+        .expect("run woof store path");
+    assert!(store_path_out.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&store_path_out.stdout).trim(),
+        store_dir.to_str().expect("utf8 path")
+    );
+}
