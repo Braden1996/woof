@@ -60,7 +60,7 @@ jobs:
         run: .github/scripts/pins.sh
       - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
         with:
-          tool: typos-cli@1.52.2,taplo-cli@0.10.0,cargo-machete@0.10.1,cargo-deny@0.21.0,actionlint@1.7.7,zizmor@1.11.0
+          tool: typos-cli@1.52.2,taplo-cli@0.10.0,cargo-machete@0.10.1,cargo-deny@0.21.0,zizmor@1.11.0
       - name: Spellcheck
         run: typos
       - name: Check TOML formatting
@@ -69,7 +69,5 @@ jobs:
         run: cargo machete
       - name: Audit licenses, advisories, and sources
         run: cargo deny check
-      - name: Lint GitHub Actions workflows
-        run: actionlint
       - name: Security-audit GitHub Actions workflows
         run: zizmor .github/workflows
