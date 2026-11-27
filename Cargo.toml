@@ -5,7 +5,7 @@ resolver = "3"
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.90"
 license = "MIT"
 repository = "https://github.com/Braden1996/woof"
 readme = "README.md"
@@ -58,7 +58,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "sync", 
 toml = "0.8"
 toml_edit = "0.22"
 walkdir = "2"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [profile.release]
 lto = "thin"

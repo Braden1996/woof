@@ -181,6 +181,12 @@ pub fn extract_zip_safe(
         });
     }
 
+    // Verify local headers match the central directory (mitigates zip header-mismatch spoofing).
+    archive.validate_header_consistency().map_err(|e| WoofError::ArchiveSecurity {
+        archive: archive_name.clone(),
+        reason: format!("header consistency check failed: {e}"),
+    })?;
+
     // Pre-pass: validate all paths, case-insensitive file collisions, and security attributes
     // before writing anything to disk.
     let mut validated_paths = Vec::with_capacity(archive.len());
@@ -190,7 +196,13 @@ pub fn extract_zip_safe(
             archive: archive_name.clone(),
             message: e.to_string(),
         })?;
-        let raw_name = entry.name().to_string();
+        let raw_name = entry
+            .name()
+            .map_err(|e| WoofError::ArchiveExtract {
+                archive: archive_name.clone(),
+                message: e.to_string(),
+            })?
+            .into_owned();
         if entry.is_symlink() {
             return Err(WoofError::ArchiveSecurity {
                 archive: archive_name,
