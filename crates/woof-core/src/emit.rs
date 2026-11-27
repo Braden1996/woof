@@ -145,10 +145,8 @@ pub fn write_graph(project_root: &Path, graph: &WoofGraph) -> Result<PathBuf> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| WoofError::io(parent, e))?;
     }
-    let mut rendered = serde_json::to_string_pretty(graph).map_err(|source| WoofError::Json {
-        path: path.clone(),
-        source,
-    })?;
+    let mut rendered = serde_json::to_string_pretty(graph)
+        .map_err(|source| WoofError::Json { path: path.clone(), source })?;
     rendered.push('\n');
     fs::write(&path, rendered).map_err(|e| WoofError::io(&path, e))?;
     Ok(path)
@@ -181,9 +179,8 @@ pub fn sync_luaurc(
         return Ok(None);
     }
 
-    let aliases_val = root_obj
-        .entry("aliases".to_string())
-        .or_insert_with(|| Value::Object(Map::new()));
+    let aliases_val =
+        root_obj.entry("aliases".to_string()).or_insert_with(|| Value::Object(Map::new()));
     let aliases_map = aliases_val.as_object_mut().ok_or_else(|| {
         WoofError::InvalidOperation(format!(
             "'{}' has a non-object `aliases` field",
@@ -203,13 +200,8 @@ pub fn sync_luaurc(
         aliases_map.insert(alias.clone(), Value::String(target.clone()));
     }
 
-    let mut rendered =
-        serde_json::to_string_pretty(&Value::Object(root_obj)).map_err(|source| {
-            WoofError::Json {
-                path: luaurc_path.clone(),
-                source,
-            }
-        })?;
+    let mut rendered = serde_json::to_string_pretty(&Value::Object(root_obj))
+        .map_err(|source| WoofError::Json { path: luaurc_path.clone(), source })?;
     rendered.push('\n');
     fs::write(&luaurc_path, rendered).map_err(|e| WoofError::io(&luaurc_path, e))?;
     Ok(Some(luaurc_path))
@@ -236,13 +228,8 @@ pub fn prune_luaurc_managed_aliases(
         }
     }
 
-    let mut rendered =
-        serde_json::to_string_pretty(&Value::Object(root_obj)).map_err(|source| {
-            WoofError::Json {
-                path: luaurc_path.clone(),
-                source,
-            }
-        })?;
+    let mut rendered = serde_json::to_string_pretty(&Value::Object(root_obj))
+        .map_err(|source| WoofError::Json { path: luaurc_path.clone(), source })?;
     rendered.push('\n');
     fs::write(&luaurc_path, rendered).map_err(|e| WoofError::io(&luaurc_path, e))?;
     Ok(())
@@ -260,10 +247,8 @@ fn read_luaurc_object(path: &Path) -> Result<Map<String, Value>> {
         return Ok(Map::new());
     }
     let raw = fs::read_to_string(path).map_err(|e| WoofError::io(path, e))?;
-    let val: Value = serde_json::from_str(&raw).map_err(|source| WoofError::Json {
-        path: path.to_path_buf(),
-        source,
-    })?;
+    let val: Value = serde_json::from_str(&raw)
+        .map_err(|source| WoofError::Json { path: path.to_path_buf(), source })?;
     match val {
         Value::Object(map) => Ok(map),
         _ => Err(WoofError::InvalidOperation(format!(

@@ -95,12 +95,7 @@ impl Store {
     }
 
     fn ensure_dirs(&self) -> Result<()> {
-        for dir in [
-            self.blobs_dir(),
-            self.trees_dir(),
-            self.refs_dir(),
-            self.tmp_dir(),
-        ] {
+        for dir in [self.blobs_dir(), self.trees_dir(), self.refs_dir(), self.tmp_dir()] {
             fs::create_dir_all(&dir).map_err(|e| WoofError::io(&dir, e))?;
         }
         Ok(())
@@ -202,8 +197,7 @@ impl Store {
             }
         }
         let mut temp = self.create_temp_file()?;
-        temp.write_all(bytes)
-            .map_err(|e| WoofError::io(temp.path(), e))?;
+        temp.write_all(bytes).map_err(|e| WoofError::io(temp.path(), e))?;
         temp.flush().map_err(|e| WoofError::io(temp.path(), e))?;
         let dest = self.commit_blob_from_temp(temp, &actual)?;
         Ok((actual, dest))
@@ -252,10 +246,8 @@ impl Store {
             blobs: blobs.to_vec(),
             trees: trees.to_vec(),
         };
-        let payload = serde_json::to_vec_pretty(&record).map_err(|source| WoofError::Json {
-            path: ref_file.clone(),
-            source,
-        })?;
+        let payload = serde_json::to_vec_pretty(&record)
+            .map_err(|source| WoofError::Json { path: ref_file.clone(), source })?;
         fs::write(&ref_file, payload).map_err(|e| WoofError::io(&ref_file, e))?;
         Ok(())
     }

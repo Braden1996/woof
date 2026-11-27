@@ -96,10 +96,7 @@ impl Lockfile {
             }
         }
         packages.sort_by(|a, b| a.id.cmp(&b.id).then_with(|| a.alias.cmp(&b.alias)));
-        Self {
-            version: LOCKFILE_VERSION,
-            packages,
-        }
+        Self { version: LOCKFILE_VERSION, packages }
     }
 
     /// Load a lockfile from disk.

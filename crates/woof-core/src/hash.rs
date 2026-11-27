@@ -113,10 +113,7 @@ pub fn parse_sha256sums(contents: &str) -> BTreeMap<String, String> {
         let Ok(digest) = normalize_sha256(digest_part) else {
             continue;
         };
-        let filename = rest
-            .trim_start()
-            .trim_start_matches('*')
-            .trim_start_matches("./");
+        let filename = rest.trim_start().trim_start_matches('*').trim_start_matches("./");
         if !filename.is_empty() {
             map.insert(filename.to_string(), digest);
         }

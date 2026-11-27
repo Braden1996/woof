@@ -33,9 +33,7 @@ fn build_luau_zip(zip_path: &Path, file_count: usize) {
         let body = format!(
             "--!strict\nlocal M = {{}}\nfunction M.compute_{i}(x: number): number\n\treturn x + {i}\nend\nreturn M\n"
         );
-        writer
-            .start_file(name, SimpleFileOptions::default())
-            .expect("start entry");
+        writer.start_file(name, SimpleFileOptions::default()).expect("start entry");
         writer.write_all(body.as_bytes()).expect("write entry");
     }
     writer.finish().expect("finish zip");

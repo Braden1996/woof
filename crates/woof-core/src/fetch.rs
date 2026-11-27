@@ -46,15 +46,8 @@ impl Fetcher {
         let client = Client::builder()
             .user_agent(concat!("woof/", env!("CARGO_PKG_VERSION")))
             .build()
-            .map_err(|e| WoofError::Http {
-                url: "<client>".to_string(),
-                message: e.to_string(),
-            })?;
-        Ok(Self {
-            client,
-            store,
-            offline,
-        })
+            .map_err(|e| WoofError::Http { url: "<client>".to_string(), message: e.to_string() })?;
+        Ok(Self { client, store, offline })
     }
 
     pub fn store(&self) -> &Store {
@@ -93,17 +86,30 @@ impl Fetcher {
                 });
             }
             let bytes = std::fs::read(&local_path).map_err(|e| WoofError::io(&local_path, e))?;
-            let (digest, path) = self
-                .store
-                .put_blob_bytes(url, &bytes, expected.as_deref())?;
+            let (digest, path) = self.store.put_blob_bytes(url, &bytes, expected.as_deref())?;
             return Ok((digest, path, false));
         }
 
-        // 3. Offline guard: never touch the network.
-        if self.offline {
-            return Err(WoofError::OfflineCacheMiss {
-                resource: url.to_string(),
+        // 3. Transport security guard: reject plaintext `http://` to non-loopback hosts.
+        if url.starts_with("http://") && !crate::manifest::is_loopback_http(url) {
+            return Err(WoofError::Http {
+                url: url.to_string(),
+                message: "refused insecure plaintext `http://` download (use `https://`)"
+                    .to_string(),
             });
+        }
+
+        // 4. Offline guard: never touch the network.
+        if url.starts_with("http://") && !crate::manifest::is_loopback_http(url) {
+            return Err(WoofError::Http {
+                url: url.to_string(),
+                message: "refused insecure plaintext `http://` checksums fetch (use `https://`)"
+                    .to_string(),
+            });
+        }
+
+        if self.offline {
+            return Err(WoofError::OfflineCacheMiss { resource: url.to_string() });
         }
 
         // 4. Streaming HTTP download directly to CAS temp file with live SHA-256 hashing.
@@ -112,10 +118,7 @@ impl Fetcher {
             .get(url)
             .send()
             .await
-            .map_err(|e| WoofError::Http {
-                url: url.to_string(),
-                message: e.to_string(),
-            })?;
+            .map_err(|e| WoofError::Http { url: url.to_string(), message: e.to_string() })?;
 
         if !response.status().is_success() {
             return Err(WoofError::Http {
@@ -129,13 +132,10 @@ impl Fetcher {
         let mut stream = response.bytes_stream();
 
         while let Some(chunk_res) = stream.next().await {
-            let chunk = chunk_res.map_err(|e| WoofError::Http {
-                url: url.to_string(),
-                message: e.to_string(),
-            })?;
+            let chunk = chunk_res
+                .map_err(|e| WoofError::Http { url: url.to_string(), message: e.to_string() })?;
             hasher.update(&chunk);
-            temp.write_all(&chunk)
-                .map_err(|e| WoofError::io(temp.path(), e))?;
+            temp.write_all(&chunk).map_err(|e| WoofError::io(temp.path(), e))?;
         }
         temp.flush().map_err(|e| WoofError::io(temp.path(), e))?;
 
@@ -169,9 +169,8 @@ impl Fetcher {
             futures::stream::iter(requests.into_iter().map(|req| {
                 let fetcher = Arc::clone(&this);
                 async move {
-                    let (sha256, path, from_cache) = fetcher
-                        .fetch_blob(&req.url, req.expected_sha256.as_deref())
-                        .await?;
+                    let (sha256, path, from_cache) =
+                        fetcher.fetch_blob(&req.url, req.expected_sha256.as_deref()).await?;
                     Ok::<FetchedBlob, WoofError>(FetchedBlob {
                         filename: req.filename,
                         url: req.url,
@@ -199,10 +198,16 @@ impl Fetcher {
             return Ok(parse_sha256sums(&text));
         }
 
-        if self.offline {
-            return Err(WoofError::OfflineCacheMiss {
-                resource: url.to_string(),
+        if url.starts_with("http://") && !crate::manifest::is_loopback_http(url) {
+            return Err(WoofError::Http {
+                url: url.to_string(),
+                message: "refused insecure plaintext `http://` checksums fetch (use `https://`)"
+                    .to_string(),
             });
+        }
+
+        if self.offline {
+            return Err(WoofError::OfflineCacheMiss { resource: url.to_string() });
         }
 
         let response = self
@@ -210,10 +215,7 @@ impl Fetcher {
             .get(url)
             .send()
             .await
-            .map_err(|e| WoofError::Http {
-                url: url.to_string(),
-                message: e.to_string(),
-            })?;
+            .map_err(|e| WoofError::Http { url: url.to_string(), message: e.to_string() })?;
 
         if !response.status().is_success() {
             return Err(WoofError::Http {
@@ -222,10 +224,10 @@ impl Fetcher {
             });
         }
 
-        let text = response.text().await.map_err(|e| WoofError::Http {
-            url: url.to_string(),
-            message: e.to_string(),
-        })?;
+        let text = response
+            .text()
+            .await
+            .map_err(|e| WoofError::Http { url: url.to_string(), message: e.to_string() })?;
         Ok(parse_sha256sums(&text))
     }
 }

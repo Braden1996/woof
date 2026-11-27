@@ -41,7 +41,7 @@ enum Commands {
         #[arg(long, value_enum, default_value_t = CliTargetRuntime::Luau)]
         target: CliTargetRuntime,
 
-        /// Include a [workspace] section.
+        /// Include a `[workspace]` section.
         #[arg(long)]
         workspace: bool,
 
@@ -78,6 +78,20 @@ enum Commands {
 
     /// Verify woof.lock consistency and materialized tree SHA-256 integrity.
     Check,
+
+    /// Audit root and workspace woof.toml configs for version drift and security/config issues.
+    Lint {
+        /// Output diagnostics as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Align mismatched dependency versions across workspace member woof.toml files.
+    Sync {
+        /// Report version mismatches and exit non-zero without editing any woof.toml files.
+        #[arg(long)]
+        check: bool,
+    },
 
     /// Safely remove luau_packages/ (junction-safe) and prune woof-managed .luaurc aliases.
     Clean,
@@ -176,22 +190,10 @@ async fn main() -> Result<()> {
 
 async fn dispatch(command: Commands, project_root: PathBuf, store_dir: PathBuf) -> Result<()> {
     match command {
-        Commands::Init {
-            name,
-            kind,
-            target,
-            workspace,
-            force,
-        } => {
+        Commands::Init { name, kind, target, workspace, force } => {
             let path = ops::init(
                 &project_root,
-                &InitOptions {
-                    name,
-                    kind: kind.into(),
-                    target: target.into(),
-                    workspace,
-                    force,
-                },
+                &InitOptions { name, kind: kind.into(), target: target.into(), workspace, force },
             )?;
             println!("Initialized {}", path.display());
         }
@@ -206,21 +208,8 @@ async fn dispatch(command: Commands, project_root: PathBuf, store_dir: PathBuf) 
             );
         }
 
-        Commands::Install {
-            frozen,
-            offline,
-            dry_run,
-            link_mode,
-        } => {
-            run_install(
-                &project_root,
-                store_dir,
-                frozen,
-                offline,
-                dry_run,
-                link_mode,
-            )
-            .await?;
+        Commands::Install { frozen, offline, dry_run, link_mode } => {
+            run_install(&project_root, store_dir, frozen, offline, dry_run, link_mode).await?;
         }
 
         Commands::Check => {
@@ -231,6 +220,10 @@ async fn dispatch(command: Commands, project_root: PathBuf, store_dir: PathBuf) 
                 report.verified_packages
             );
         }
+
+        Commands::Lint { json } => run_lint(&project_root, json)?,
+
+        Commands::Sync { check } => run_sync(&project_root, check)?,
 
         Commands::Clean => {
             let store = Store::open(store_dir)?;
@@ -251,10 +244,7 @@ async fn dispatch(command: Commands, project_root: PathBuf, store_dir: PathBuf) 
             let store = Store::open(store_dir)?;
             ops::nuke(&project_root, &store, nuke_store)?;
             if nuke_store {
-                println!(
-                    "Nuked luau_packages/ and global CAS store ({})",
-                    store.root().display()
-                );
+                println!("Nuked luau_packages/ and global CAS store ({})", store.root().display());
             } else {
                 println!("Nuked luau_packages/ and managed .luaurc aliases");
             }
@@ -276,12 +266,7 @@ async fn run_install(
     let report = ops::install(
         project_root,
         &store,
-        InstallOptions {
-            frozen,
-            offline,
-            dry_run,
-            link_mode: link_mode.into(),
-        },
+        InstallOptions { frozen, offline, dry_run, link_mode: link_mode.into() },
     )
     .await?;
     if report.dry_run {
@@ -298,6 +283,66 @@ async fn run_install(
             println!("Synced aliases -> {}", luaurc.display());
         }
     }
+    Ok(())
+}
+
+fn run_lint(project_root: &std::path::Path, json: bool) -> Result<()> {
+    let report = ops::lint(project_root)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else if report.diagnostics.is_empty() {
+        println!("OK: linted {} manifest(s) with 0 issues", report.manifests_checked);
+    } else {
+        for diag in &report.diagnostics {
+            let sev = match diag.severity {
+                woof_core::lint::LintSeverity::Error => "error",
+                woof_core::lint::LintSeverity::Warning => "warning",
+            };
+            println!("{}: [{}] {}: {}", diag.file, diag.rule, sev, diag.message);
+            if let Some(hint) = &diag.hint {
+                println!("  hint: {hint}");
+            }
+        }
+        println!(
+            "Checked {} manifest(s): {} error(s), {} warning(s)",
+            report.manifests_checked,
+            report.error_count(),
+            report.warning_count()
+        );
+    }
+    if report.error_count() > 0 {
+        anyhow::bail!("woof lint found {} error(s)", report.error_count());
+    }
+    Ok(())
+}
+
+fn run_sync(project_root: &std::path::Path, check_only: bool) -> Result<()> {
+    let report = ops::sync(project_root, check_only)?;
+    if report.mismatches.is_empty() {
+        println!("OK: all workspace dependency versions are aligned");
+        return Ok(());
+    }
+    for mismatch in &report.mismatches {
+        println!("drift: {} -> {}", mismatch.repo, mismatch.target_tag);
+        for entry in &mismatch.entries {
+            println!(
+                "  {} [{}].{} = {}",
+                entry.file, entry.section, entry.alias, entry.current_tag
+            );
+        }
+    }
+    if check_only {
+        anyhow::bail!(
+            "found {} version mismatch(es) across workspace manifests (run `woof sync` to align)",
+            report.mismatches.len()
+        );
+    }
+    println!(
+        "Synced {} mismatch(es) across {} file(s): {}",
+        report.mismatches.len(),
+        report.updated_files.len(),
+        report.updated_files.join(", ")
+    );
     Ok(())
 }
 

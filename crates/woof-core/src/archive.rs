@@ -41,14 +41,9 @@ impl ArchiveKind {
     /// Detect archive format from filename extension.
     pub fn from_filename(filename: &str) -> Self {
         let path = Path::new(filename);
-        if path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
-        {
+        if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("zip")) {
             Self::Zip
-        } else if path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("tgz"))
+        } else if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("tgz"))
             || filename.to_ascii_lowercase().ends_with(".tar.gz")
         {
             Self::TarGz
@@ -210,10 +205,7 @@ pub fn extract_zip_safe(
                     reason: format!("symlink entry rejected: '{raw_name}'"),
                 });
             }
-            if matches!(
-                file_type_bits,
-                0o010_000 | 0o020_000 | 0o060_000 | 0o140_000
-            ) {
+            if matches!(file_type_bits, 0o010_000 | 0o020_000 | 0o060_000 | 0o140_000) {
                 return Err(WoofError::ArchiveSecurity {
                     archive: archive_name,
                     reason: format!("special device/FIFO entry rejected: '{raw_name}'"),
@@ -222,10 +214,7 @@ pub fn extract_zip_safe(
         }
         let rel = validate_archive_member_path(&raw_name, &archive_name)?;
         if !entry.is_dir() && !rel.as_os_str().is_empty() {
-            let folded = rel
-                .to_string_lossy()
-                .replace('\\', "/")
-                .to_ascii_lowercase();
+            let folded = rel.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
             if !seen_files_lower.insert(folded) {
                 return Err(WoofError::ArchiveSecurity {
                     archive: archive_name,
@@ -238,11 +227,7 @@ pub fn extract_zip_safe(
         validated_paths.push(rel);
     }
 
-    let common_prefix = if strip_prefix {
-        detect_single_top_dir(&validated_paths)
-    } else {
-        None
-    };
+    let common_prefix = if strip_prefix { detect_single_top_dir(&validated_paths) } else { None };
 
     let mut total_bytes = 0u64;
     for (i, rel) in validated_paths.into_iter().enumerate() {
@@ -284,11 +269,8 @@ pub fn extract_tar_gz_safe(
     let archive_name = archive_path.display().to_string();
 
     // If strip_prefix is requested, perform a quick validation & prefix scan first.
-    let common_prefix = if strip_prefix {
-        scan_tar_gz_common_prefix(archive_path, &archive_name)?
-    } else {
-        None
-    };
+    let common_prefix =
+        if strip_prefix { scan_tar_gz_common_prefix(archive_path, &archive_name)? } else { None };
 
     let file = File::open(archive_path).map_err(|e| WoofError::io(archive_path, e))?;
     let mut archive = TarArchive::new(GzDecoder::new(file));
@@ -305,10 +287,7 @@ pub fn extract_tar_gz_safe(
         if file_count > limits.max_files {
             return Err(WoofError::ArchiveSecurity {
                 archive: archive_name,
-                reason: format!(
-                    "archive exceeds maximum entry limit of {}",
-                    limits.max_files
-                ),
+                reason: format!("archive exceeds maximum entry limit of {}", limits.max_files),
             });
         }
 
@@ -361,10 +340,7 @@ pub fn extract_tar_gz_safe(
             continue;
         }
 
-        let folded = rel
-            .to_string_lossy()
-            .replace('\\', "/")
-            .to_ascii_lowercase();
+        let folded = rel.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
         if !seen_files_lower.insert(folded) {
             return Err(WoofError::ArchiveSecurity {
                 archive: archive_name,
@@ -387,13 +363,10 @@ fn scan_tar_gz_common_prefix(archive_path: &Path, archive_name: &str) -> Result<
     let scan_file = File::open(archive_path).map_err(|e| WoofError::io(archive_path, e))?;
     let mut scan_archive = TarArchive::new(GzDecoder::new(scan_file));
     let mut paths = Vec::new();
-    for entry_res in scan_archive
-        .entries()
-        .map_err(|e| WoofError::ArchiveExtract {
-            archive: archive_name.to_string(),
-            message: e.to_string(),
-        })?
-    {
+    for entry_res in scan_archive.entries().map_err(|e| WoofError::ArchiveExtract {
+        archive: archive_name.to_string(),
+        message: e.to_string(),
+    })? {
         let entry = entry_res.map_err(|e| WoofError::ArchiveExtract {
             archive: archive_name.to_string(),
             message: e.to_string(),
@@ -484,8 +457,7 @@ fn strip_common_prefix(rel: &Path, prefix: Option<&str>) -> PathBuf {
     let Some(prefix) = prefix else {
         return rel.to_path_buf();
     };
-    rel.strip_prefix(prefix)
-        .map_or_else(|_| rel.to_path_buf(), Path::to_path_buf)
+    rel.strip_prefix(prefix).map_or_else(|_| rel.to_path_buf(), Path::to_path_buf)
 }
 
 #[cfg(test)]
@@ -527,9 +499,7 @@ mod tests {
         {
             let f = File::create(&zip_path).expect("create zip");
             let mut writer = zip::ZipWriter::new(f);
-            writer
-                .start_file("../escape.luau", SimpleFileOptions::default())
-                .expect("start file");
+            writer.start_file("../escape.luau", SimpleFileOptions::default()).expect("start file");
             writer.write_all(b"return 1").expect("write");
             writer.finish().expect("finish");
         }
@@ -565,18 +535,12 @@ mod tests {
         {
             let f = File::create(&zip_path).expect("create zip");
             let mut writer = zip::ZipWriter::new(f);
-            writer
-                .start_file("big.luau", SimpleFileOptions::default())
-                .expect("start file");
+            writer.start_file("big.luau", SimpleFileOptions::default()).expect("start file");
             writer.write_all(&vec![b'a'; 4096]).expect("write");
             writer.finish().expect("finish");
         }
         let dest = tmp.path().join("out");
-        let limits = ExtractLimits {
-            max_total_bytes: 1024,
-            max_file_bytes: 1024,
-            max_files: 10,
-        };
+        let limits = ExtractLimits { max_total_bytes: 1024, max_file_bytes: 1024, max_files: 10 };
         let err = extract_zip_safe(&zip_path, &dest, &limits, false)
             .expect_err("must reject oversized entry");
         assert!(matches!(err, WoofError::ArchiveSecurity { .. }));

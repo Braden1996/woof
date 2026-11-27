@@ -9,6 +9,7 @@ use crate::error::{Result, WoofError};
 use crate::fetch::Fetcher;
 use crate::hash::hash_directory_tree;
 use crate::link::{LinkMode, PACKAGES_DIR_NAME, materialize_project, safe_remove_dir_all};
+use crate::lint::{LintReport, SyncReport, lint_workspace, sync_workspace};
 use crate::lockfile::{LOCKFILE_FILENAME, Lockfile};
 use crate::manifest::{MANIFEST_FILENAME, Manifest, PackageKind, TargetRuntime};
 use crate::resolve::{ResolveOptions, resolve_project};
@@ -103,10 +104,7 @@ pub async fn lock(project_root: &Path, store: &Store, options: LockOptions) -> R
         project_root,
         &manifest,
         &fetcher,
-        ResolveOptions {
-            frozen: false,
-            max_concurrency: None,
-        },
+        ResolveOptions { frozen: false, max_concurrency: None },
     )
     .await?;
 
@@ -116,10 +114,7 @@ pub async fn lock(project_root: &Path, store: &Store, options: LockOptions) -> R
     let (blobs, trees) = collect_store_refs(&resolution.lockfile);
     store.register_project_ref(project_root, &blobs, &trees)?;
 
-    Ok(LockReport {
-        lockfile_path: lock_path,
-        package_count: resolution.lockfile.packages.len(),
-    })
+    Ok(LockReport { lockfile_path: lock_path, package_count: resolution.lockfile.packages.len() })
 }
 
 /// Resolve, verify, fetch into the global CAS store, materialize `luau_packages/`,
@@ -136,10 +131,7 @@ pub async fn install(
         project_root,
         &manifest,
         &fetcher,
-        ResolveOptions {
-            frozen: options.frozen,
-            max_concurrency: None,
-        },
+        ResolveOptions { frozen: options.frozen, max_concurrency: None },
     )
     .await?;
 
@@ -163,11 +155,7 @@ pub async fn install(
         let graph = build_graph(&manifest, &preview_materialized);
         return Ok(InstallReport {
             package_count: resolution.packages.len(),
-            direct_count: resolution
-                .packages
-                .iter()
-                .filter(|p| p.locked.direct)
-                .count(),
+            direct_count: resolution.packages.iter().filter(|p| p.locked.direct).count(),
             definition_count: graph.definitions.len(),
             dry_run: true,
             graph,
@@ -176,9 +164,8 @@ pub async fn install(
     }
 
     // Preserve previously managed aliases before replacing `luau_packages/`.
-    let previously_managed = read_existing_graph(project_root)
-        .map(|g| g.managed_aliases)
-        .unwrap_or_default();
+    let previously_managed =
+        read_existing_graph(project_root).map(|g| g.managed_aliases).unwrap_or_default();
 
     // Write lockfile unless `--frozen`.
     if !options.frozen {
@@ -192,12 +179,8 @@ pub async fn install(
     // Emit `.woof-graph.json` and update `.luaurc` non-destructively.
     let graph = build_graph(&manifest, &materialized);
     write_graph(project_root, &graph)?;
-    let luaurc_updated = sync_luaurc(
-        project_root,
-        &manifest.luaurc,
-        &graph.aliases,
-        &previously_managed,
-    )?;
+    let luaurc_updated =
+        sync_luaurc(project_root, &manifest.luaurc, &graph.aliases, &previously_managed)?;
 
     // Register live CAS references for `woof store prune`.
     let (blobs, trees) = collect_store_refs(&resolution.lockfile);
@@ -205,11 +188,7 @@ pub async fn install(
 
     Ok(InstallReport {
         package_count: resolution.packages.len(),
-        direct_count: resolution
-            .packages
-            .iter()
-            .filter(|p| p.locked.direct)
-            .count(),
+        direct_count: resolution.packages.iter().filter(|p| p.locked.direct).count(),
         definition_count: graph.definitions.len(),
         dry_run: false,
         graph,
@@ -229,10 +208,7 @@ pub async fn check(project_root: &Path, store: &Store) -> Result<CheckReport> {
         project_root,
         &manifest,
         &fetcher,
-        ResolveOptions {
-            frozen: true,
-            max_concurrency: None,
-        },
+        ResolveOptions { frozen: true, max_concurrency: None },
     )
     .await?;
 
@@ -244,11 +220,13 @@ pub async fn check(project_root: &Path, store: &Store) -> Result<CheckReport> {
     };
 
     for locked in &lockfile.packages {
+        // Also verify any cached CAS blobs for this package are untampered.
+        for artifact in &locked.artifacts {
+            let _ = store.get_verified_blob(&artifact.sha256)?;
+        }
+
         let Some(gp) = graph.packages.iter().find(|p| p.id == locked.id) else {
-            errors.push(format!(
-                "package '{}' missing from .woof-graph.json",
-                locked.id
-            ));
+            errors.push(format!("package '{}' missing from .woof-graph.json", locked.id));
             continue;
         };
 
@@ -283,9 +261,7 @@ pub async fn check(project_root: &Path, store: &Store) -> Result<CheckReport> {
         return Err(WoofError::IntegrityCheckFailed(errors));
     }
 
-    Ok(CheckReport {
-        verified_packages: lockfile.packages.len(),
-    })
+    Ok(CheckReport { verified_packages: lockfile.packages.len() })
 }
 
 /// Safely remove `luau_packages/` (junction-safe) and prune `woof`-managed aliases from `.luaurc`.
@@ -297,9 +273,8 @@ pub fn clean(project_root: &Path, store: &Store) -> Result<CleanReport> {
         crate::manifest::LuaurcConfig::default()
     };
 
-    let managed_aliases = read_existing_graph(project_root)
-        .map(|g| g.managed_aliases)
-        .unwrap_or_default();
+    let managed_aliases =
+        read_existing_graph(project_root).map(|g| g.managed_aliases).unwrap_or_default();
     let pruned_aliases = managed_aliases.len();
 
     prune_luaurc_managed_aliases(project_root, &luaurc_cfg, &managed_aliases)?;
@@ -314,15 +289,22 @@ pub fn clean(project_root: &Path, store: &Store) -> Result<CleanReport> {
 
     store.unregister_project_ref(project_root)?;
 
-    Ok(CleanReport {
-        removed_packages_dir,
-        pruned_aliases,
-    })
+    Ok(CleanReport { removed_packages_dir, pruned_aliases })
 }
 
 /// Garbage-collect unreferenced blobs and trees in the global CAS store.
 pub fn store_prune(store: &Store) -> Result<PruneReport> {
     store.prune()
+}
+
+/// Audit workspace manifests for version drift, config errors, and unpinned hashes.
+pub fn lint(project_root: &Path) -> Result<LintReport> {
+    lint_workspace(project_root)
+}
+
+/// Check or fix version mismatches across workspace member `woof.toml` files.
+pub fn sync(project_root: &Path, check_only: bool) -> Result<SyncReport> {
+    sync_workspace(project_root, check_only)
 }
 
 /// Wipe project `luau_packages/` + managed `.luaurc` aliases, and optionally nuke the entire

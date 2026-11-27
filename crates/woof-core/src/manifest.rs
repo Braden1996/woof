@@ -56,6 +56,7 @@ impl fmt::Display for TargetRuntime {
 
 /// Root `woof.toml` manifest structure.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Manifest {
     #[serde(default)]
     pub package: Option<PackageSection>,
@@ -75,6 +76,7 @@ pub struct Manifest {
 
 /// `[package]` metadata section.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PackageSection {
     pub name: String,
 
@@ -96,6 +98,7 @@ pub struct PackageSection {
 
 /// `[workspace]` configuration section.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WorkspaceSection {
     #[serde(default)]
     pub members: Vec<String>,
@@ -103,6 +106,7 @@ pub struct WorkspaceSection {
 
 /// `[luaurc]` synchronization configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LuaurcConfig {
     #[serde(default = "default_true")]
     pub sync: bool,
@@ -113,15 +117,13 @@ pub struct LuaurcConfig {
 
 impl Default for LuaurcConfig {
     fn default() -> Self {
-        Self {
-            sync: true,
-            path: None,
-        }
+        Self { sync: true, path: None }
     }
 }
 
 /// Dependency specification inside `[dependencies]` or `[dev-dependencies]`.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DependencySpec {
     /// GitHub repository in `owner/repo` format.
     #[serde(default)]
@@ -385,18 +387,7 @@ impl DependencySpec {
 
         if let Some(url) = &self.url {
             let trimmed = url.trim();
-            if trimmed.is_empty()
-                || !(trimmed.starts_with("https://")
-                    || trimmed.starts_with("http://")
-                    || trimmed.starts_with("file://"))
-            {
-                return Err(WoofError::ManifestInvalid {
-                    path: manifest_path.to_path_buf(),
-                    message: format!(
-                        "url dependency '{alias}' must start with `https://`, `http://`, or `file://`"
-                    ),
-                });
-            }
+            validate_remote_url(manifest_path, alias, "url", trimmed)?;
             let sha256 = self
                 .sha256
                 .as_deref()
@@ -430,25 +421,22 @@ impl DependencySpec {
         repo: &str,
     ) -> Result<DependencySource> {
         validate_github_repo(manifest_path, alias, repo)?;
-        let tag = self
-            .tag
-            .as_deref()
-            .filter(|t| !t.trim().is_empty())
-            .ok_or_else(|| WoofError::ManifestInvalid {
+        let tag = self.tag.as_deref().filter(|t| !t.trim().is_empty()).ok_or_else(|| {
+            WoofError::ManifestInvalid {
                 path: manifest_path.to_path_buf(),
                 message: format!("github dependency '{alias}' requires a non-empty `tag`"),
-            })?;
+            }
+        })?;
 
         let base_url = self
             .github_base_url
             .as_deref()
             .unwrap_or("https://github.com")
+            .trim()
             .trim_end_matches('/')
             .to_string();
-        let checksums = self
-            .checksums
-            .clone()
-            .unwrap_or_else(|| "SHA256SUMS".to_string());
+        validate_remote_url(manifest_path, alias, "github_base_url", &base_url)?;
+        let checksums = self.checksums.clone().unwrap_or_else(|| "SHA256SUMS".to_string());
 
         if let Some(asset) = &self.asset {
             if !self.assets.is_empty() {
@@ -488,11 +476,8 @@ impl DependencySpec {
             let mut normalized_assets = BTreeMap::new();
             for (name, hash) in &self.assets {
                 validate_asset_filename(manifest_path, alias, name)?;
-                let digest = if hash.trim().is_empty() {
-                    None
-                } else {
-                    Some(normalize_sha256(hash)?)
-                };
+                let digest =
+                    if hash.trim().is_empty() { None } else { Some(normalize_sha256(hash)?) };
                 normalized_assets.insert(name.clone(), digest);
             }
             return Ok(DependencySource::GithubMultiAsset {
@@ -513,6 +498,47 @@ impl DependencySpec {
     }
 }
 
+/// Returns `true` if `url` uses plaintext `http://` targeting a loopback host
+/// (`localhost`, `127.0.0.1`, or `[::1]`).
+pub(crate) fn is_loopback_http(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or_default();
+    let host = if authority.starts_with('[') {
+        authority.split(']').next().map_or("", |h| h.trim_start_matches('['))
+    } else {
+        authority.split(':').next().unwrap_or_default()
+    };
+    host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1"
+}
+
+fn validate_remote_url(manifest_path: &Path, alias: &str, field: &str, url: &str) -> Result<()> {
+    if url.is_empty() {
+        return Err(WoofError::ManifestInvalid {
+            path: manifest_path.to_path_buf(),
+            message: format!("dependency '{alias}' `{field}` cannot be empty"),
+        });
+    }
+    if url.starts_with("https://") || url.starts_with("file://") || is_loopback_http(url) {
+        return Ok(());
+    }
+    if url.starts_with("http://") {
+        return Err(WoofError::ManifestInvalid {
+            path: manifest_path.to_path_buf(),
+            message: format!(
+                "dependency '{alias}' `{field}` uses insecure plaintext `http://` ('{url}'); use `https://` (only loopback `http://127.0.0.1` / `http://localhost` is allowed)"
+            ),
+        });
+    }
+    Err(WoofError::ManifestInvalid {
+        path: manifest_path.to_path_buf(),
+        message: format!(
+            "dependency '{alias}' `{field}` must use `https://` or `file://` (got '{url}')"
+        ),
+    })
+}
+
 fn validate_alias(manifest_path: &Path, alias: &str) -> Result<()> {
     if alias.is_empty()
         || alias == "."
@@ -521,9 +547,7 @@ fn validate_alias(manifest_path: &Path, alias: &str) -> Result<()> {
         || alias.starts_with('.')
         || alias.ends_with('.')
         || crate::archive::is_windows_reserved_name(alias)
-        || !alias
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        || !alias.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
     {
         return Err(WoofError::ManifestInvalid {
             path: manifest_path.to_path_buf(),

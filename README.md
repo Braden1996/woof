@@ -136,7 +136,9 @@ woof check
 | `woof init`        | Creates a starter `woof.toml` (`--name`, `--kind`, `--target`, `--workspace`, `--force`).                                                                                                                     |
 | `woof install`     | Resolves dependencies, verifies SHA-256, populates `luau_packages/`, writes `.woof-graph.json`, and updates `.luaurc`. Supports `--frozen`, `--offline`, `--dry-run`, and `--link-mode auto\|hardlink\|copy`. |
 | `woof lock`        | Resolves and updates `woof.lock` without changing `luau_packages/`. Supports `--offline`.                                                                                                                     |
-| `woof check`       | Verifies `woof.lock` matches `woof.toml` and re-hashes every materialized tree under `luau_packages/`.                                                                                                        |
+| `woof check`       | Verifies `woof.lock` matches `woof.toml`, checks CAS blobs, and re-hashes every materialized tree under `luau_packages/`.                                                                                     |
+| `woof lint`        | Audits root and workspace member `woof.toml` files for version drift, alias conflicts, missing entry/definition paths, and unpinned hashes (`--json` supported).                                              |
+| `woof sync`        | Aligns mismatched GitHub release tags across workspace member `woof.toml` files while preserving comments (`--check` for CI).                                                                                 |
 | `woof clean`       | Removes `luau_packages/` (safely detaching junctions/symlinks) and removes `woof`-managed aliases from `.luaurc`.                                                                                             |
 | `woof store prune` | Deletes unreferenced blobs and extracted trees from the global cache.                                                                                                                                         |
 | `woof store path`  | Prints the active global cache path.                                                                                                                                                                          |
@@ -186,12 +188,20 @@ Before writing any file from a `.zip` or `.tar.gz` archive, `woof` rejects:
 
 ### Using `woof` with Sergeant
 
-[Sergeant](https://github.com/Braden1996/sergeant) treats `woof` as its Luau dependency layer:
+[Sergeant](https://github.com/Braden1996/sergeant) provides an optional opt-in `"woof"` plugin (`sgt_woof`) that pairs with `"luau"`:
+
+```jsonc
+{
+  "plugins": ["luau", "woof"],
+}
+```
+
+When `"woof"` is enabled in `sergeant.jsonc`:
 
 - `sgt install [--frozen]` delegates to `woof install [--frozen]` when `woof.toml` is present.
 - Sergeant excludes `luau_packages/` from source formatting and linting (`stylua`, `selene`).
 - `luau-lsp` typechecks and Lua 5.1 builds read `luau_packages/.woof-graph.json` to load external `.d.luau` definitions, mount `luau_packages/` into isolated views, and include `woof.lock` in cache keys.
-- `sgt doctor [--fix]` checks that `luau_packages/.woof-graph.json` exists and matches `woof.lock`.
+- `sgt check` and `sgt doctor [--fix]` verify that `luau_packages/.woof-graph.json` exists and matches `woof.lock`.
 
 ---
 

@@ -26,9 +26,7 @@ struct MockHttpServer {
 
 impl MockHttpServer {
     async fn start(routes: BTreeMap<String, Vec<u8>>) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind mock http listener");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind mock http listener");
         let addr = listener.local_addr().expect("local addr");
         let routes = Arc::new(routes);
 
@@ -69,10 +67,7 @@ impl MockHttpServer {
             }
         });
 
-        Self {
-            base_url: format!("http://{addr}"),
-            handle,
-        }
+        Self { base_url: format!("http://{addr}"), handle }
     }
 
     fn stop(self) {
@@ -90,9 +85,7 @@ fn build_zip_bytes(files: &[(&str, &[u8])]) -> Vec<u8> {
     let cursor = std::io::Cursor::new(Vec::new());
     let mut writer = zip::ZipWriter::new(cursor);
     for (name, data) in files {
-        writer
-            .start_file(*name, SimpleFileOptions::default())
-            .expect("start zip entry");
+        writer.start_file(*name, SimpleFileOptions::default()).expect("start zip entry");
         writer.write_all(data).expect("write zip entry");
     }
     writer.finish().expect("finish zip").into_inner()
@@ -189,12 +182,7 @@ wow-types = {{ github = "Braden1996/wow-forever-luau-types", tag = "v0.6.0", kin
     let dry = ops::install(
         &project_dir,
         &store,
-        InstallOptions {
-            frozen: false,
-            offline: false,
-            dry_run: true,
-            link_mode: LinkMode::Auto,
-        },
+        InstallOptions { frozen: false, offline: false, dry_run: true, link_mode: LinkMode::Auto },
     )
     .await
     .expect("dry-run install");
@@ -207,12 +195,7 @@ wow-types = {{ github = "Braden1996/wow-forever-luau-types", tag = "v0.6.0", kin
     let report = ops::install(
         &project_dir,
         &store,
-        InstallOptions {
-            frozen: false,
-            offline: false,
-            dry_run: false,
-            link_mode: LinkMode::Auto,
-        },
+        InstallOptions { frozen: false, offline: false, dry_run: false, link_mode: LinkMode::Auto },
     )
     .await
     .expect("install succeeds");
@@ -222,36 +205,17 @@ wow-types = {{ github = "Braden1996/wow-forever-luau-types", tag = "v0.6.0", kin
     assert_eq!(report.definition_count, 1);
 
     // Check materialized files & .d.luau export.
-    assert!(
-        project_dir
-            .join("luau_packages/truemyth/src/init.luau")
-            .is_file()
-    );
-    assert!(
-        project_dir
-            .join("luau_packages/forevermyth/src/init.luau")
-            .is_file()
-    );
-    assert!(
-        project_dir
-            .join("luau_packages/wow-types/wow-forever.d.luau")
-            .is_file()
-    );
-    assert!(
-        project_dir
-            .join("luau_packages/wow-types/api-shapes.json")
-            .is_file()
-    );
+    assert!(project_dir.join("luau_packages/truemyth/src/init.luau").is_file());
+    assert!(project_dir.join("luau_packages/forevermyth/src/init.luau").is_file());
+    assert!(project_dir.join("luau_packages/wow-types/wow-forever.d.luau").is_file());
+    assert!(project_dir.join("luau_packages/wow-types/api-shapes.json").is_file());
 
     // Check `.woof-graph.json`.
     let graph_raw = fs::read_to_string(project_dir.join(PACKAGES_DIR_NAME).join(GRAPH_FILENAME))
         .expect("read graph");
     let graph: WoofGraph = serde_json::from_str(&graph_raw).expect("parse graph");
     assert_eq!(graph.schema_version, 1);
-    assert_eq!(
-        graph.definitions,
-        vec!["luau_packages/wow-types/wow-forever.d.luau"]
-    );
+    assert_eq!(graph.definitions, vec!["luau_packages/wow-types/wow-forever.d.luau"]);
     assert_eq!(
         graph.aliases.get("truemyth").map(String::as_str),
         Some("./luau_packages/truemyth/src")
@@ -270,25 +234,18 @@ wow-types = {{ github = "Braden1996/wow-forever-luau-types", tag = "v0.6.0", kin
     .expect("parse luaurc");
     assert_eq!(luaurc_val["languageMode"], "strict");
     assert_eq!(luaurc_val["aliases"]["lune"], "~/.lune/.typedefs/0.11.1/");
-    assert_eq!(
-        luaurc_val["aliases"]["truemyth"],
-        "./luau_packages/truemyth/src"
-    );
+    assert_eq!(luaurc_val["aliases"]["truemyth"], "./luau_packages/truemyth/src");
 
     // Check lockfile determinism: re-running `woof lock` yields byte-for-byte identical `woof.lock`.
     let lock_before =
         fs::read_to_string(project_dir.join(LOCKFILE_FILENAME)).expect("read lock before");
-    ops::lock(&project_dir, &store, LockOptions { offline: false })
-        .await
-        .expect("re-lock");
+    ops::lock(&project_dir, &store, LockOptions { offline: false }).await.expect("re-lock");
     let lock_after =
         fs::read_to_string(project_dir.join(LOCKFILE_FILENAME)).expect("read lock after");
     assert_eq!(lock_before, lock_after, "woof.lock must be deterministic");
 
     // Verify `woof check` passes.
-    let check_report = ops::check(&project_dir, &store)
-        .await
-        .expect("check passes");
+    let check_report = ops::check(&project_dir, &store).await.expect("check passes");
     assert_eq!(check_report.verified_packages, 3);
 
     // Shut down mock HTTP server completely and test OFFLINE + FROZEN install from warm CAS!
@@ -303,48 +260,29 @@ wow-types = {{ github = "Braden1996/wow-forever-luau-types", tag = "v0.6.0", kin
         &fs::read_to_string(project_dir.join(".luaurc")).expect("read luaurc"),
     )
     .expect("parse luaurc");
-    assert_eq!(
-        luaurc_cleaned["aliases"]["lune"],
-        "~/.lune/.typedefs/0.11.1/"
-    );
+    assert_eq!(luaurc_cleaned["aliases"]["lune"], "~/.lune/.typedefs/0.11.1/");
     assert!(luaurc_cleaned["aliases"].get("truemyth").is_none());
 
     // Now install `--frozen --offline` with zero network!
     let offline_report = ops::install(
         &project_dir,
         &store,
-        InstallOptions {
-            frozen: true,
-            offline: true,
-            dry_run: false,
-            link_mode: LinkMode::Auto,
-        },
+        InstallOptions { frozen: true, offline: true, dry_run: false, link_mode: LinkMode::Auto },
     )
     .await
     .expect("offline frozen warm-cache install must succeed");
     assert_eq!(offline_report.package_count, 3);
-    assert!(
-        project_dir
-            .join("luau_packages/wow-types/wow-forever.d.luau")
-            .is_file()
-    );
+    assert!(project_dir.join("luau_packages/wow-types/wow-forever.d.luau").is_file());
 
     // Verify `woof check` still passes after offline restore.
-    ops::check(&project_dir, &store)
-        .await
-        .expect("check passes after offline install");
+    ops::check(&project_dir, &store).await.expect("check passes after offline install");
 
     // Cold offline install into a brand-new empty store MUST fail closed with OfflineCacheMiss.
     let cold_store = Store::open(tmp.path().join("cold-store")).expect("open cold store");
     let err = ops::install(
         &project_dir,
         &cold_store,
-        InstallOptions {
-            frozen: true,
-            offline: true,
-            dry_run: false,
-            link_mode: LinkMode::Auto,
-        },
+        InstallOptions { frozen: true, offline: true, dry_run: false, link_mode: LinkMode::Auto },
     )
     .await
     .expect_err("cold offline install must fail");
@@ -437,16 +375,12 @@ async fn windows_junction_safe_local_dep_install_clean_and_store_prune() {
         "[package]\nname = \"parent-lib\"\nversion = \"0.1.0\"\nentry = \"src/init.luau\"\n\n[dependencies]\nchild = { path = \"../child-lib\" }\n",
     )
     .expect("write parent manifest");
-    fs::write(
-        parent_dir.join("src/init.luau"),
-        "return { parent = true }\n",
-    )
-    .expect("write parent");
+    fs::write(parent_dir.join("src/init.luau"), "return { parent = true }\n")
+        .expect("write parent");
 
     // Also add an unused orphan blob in the CAS store to verify `woof store prune`.
-    let (orphan_sha, orphan_path) = store
-        .put_blob_bytes("orphan", b"unused-bytes", None)
-        .expect("put orphan");
+    let (orphan_sha, orphan_path) =
+        store.put_blob_bytes("orphan", b"unused-bytes", None).expect("put orphan");
     assert!(orphan_path.is_file());
 
     let project_dir = tmp.path().join("app");
@@ -528,15 +462,11 @@ async fn detects_dependency_cycle_and_supports_workspace_members() {
         "[package]\nname = \"member-a\"\n\n[dependencies]\nshared = { path = \"../shared\", subpath = \"src\" }\n",
     )
     .expect("write member toml");
-    fs::write(
-        ws_root.join("woof.toml"),
-        "[workspace]\nmembers = [\"packages/*\"]\n",
-    )
-    .expect("write root ws toml");
+    fs::write(ws_root.join("woof.toml"), "[workspace]\nmembers = [\"packages/*\"]\n")
+        .expect("write root ws toml");
 
-    let install_res = ops::install(&ws_root, &store, InstallOptions::default())
-        .await
-        .expect("workspace install");
+    let install_res =
+        ops::install(&ws_root, &store, InstallOptions::default()).await.expect("workspace install");
     assert_eq!(install_res.package_count, 1);
     assert!(ws_root.join("luau_packages/shared/src/init.luau").is_file());
 }
@@ -564,11 +494,7 @@ fn cli_binary_init_and_store_path_smoke_test() {
         ])
         .output()
         .expect("run woof init");
-    assert!(
-        out.status.success(),
-        "woof init failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "woof init failed: {}", String::from_utf8_lossy(&out.stderr));
     let toml_text = fs::read_to_string(project_dir.join("woof.toml")).expect("read woof.toml");
     assert!(toml_text.contains("name = \"my-addon\""));
     assert!(toml_text.contains("kind = \"addon\""));
@@ -588,12 +514,7 @@ fn cli_binary_init_and_store_path_smoke_test() {
     assert!(dup.is_err());
 
     let store_path_out = Command::new(bin)
-        .args([
-            "--store-dir",
-            store_dir.to_str().expect("utf8 path"),
-            "store",
-            "path",
-        ])
+        .args(["--store-dir", store_dir.to_str().expect("utf8 path"), "store", "path"])
         .output()
         .expect("run woof store path");
     assert!(store_path_out.status.success());

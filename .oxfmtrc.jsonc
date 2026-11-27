@@ -1,0 +1,4 @@
+// Strict formatting across JSON, JSONC, TOML, YAML, and Markdown via Sergeant's built-in OXC formatter.
+{
+  "ignorePatterns": ["Cargo.lock"],
+}

@@ -139,9 +139,7 @@ fn normalize_windows_junction_target(target: &Path) -> Result<PathBuf> {
     let abs = if target.is_absolute() {
         target.to_path_buf()
     } else {
-        std::env::current_dir()
-            .map_err(|e| WoofError::io(target, e))?
-            .join(target)
+        std::env::current_dir().map_err(|e| WoofError::io(target, e))?.join(target)
     };
     let canonical = fs::canonicalize(&abs).unwrap_or(abs);
     // Strip extended verbatim `\\?\` prefix so tools that dislike verbatim paths work cleanly.
@@ -171,10 +169,7 @@ pub fn materialize_tree(src_tree: &Path, dest_dir: &Path, mode: LinkMode) -> Res
             .map_err(|e| WoofError::io(src_path, std::io::Error::other(e.to_string())))?;
 
         // Never copy nested .git or nested luau_packages from local source packages.
-        if rel
-            .components()
-            .any(|c| c.as_os_str() == ".git" || c.as_os_str() == PACKAGES_DIR_NAME)
-        {
+        if rel.components().any(|c| c.as_os_str() == ".git" || c.as_os_str() == PACKAGES_DIR_NAME) {
             continue;
         }
 
@@ -324,13 +319,7 @@ pub fn materialize_project(
 fn sanitize_slot_name(alias: &str) -> String {
     alias
         .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
-                c
-            } else {
-                '_'
-            }
-        })
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '_' })
         .collect()
 }
 
@@ -358,13 +347,7 @@ mod tests {
         safe_remove_dir_all(&container).expect("safe remove container");
 
         assert!(!container.exists(), "container should be removed");
-        assert!(
-            sentinel.is_file(),
-            "target file MUST survive junction/symlink removal"
-        );
-        assert_eq!(
-            fs::read_to_string(&sentinel).expect("read sentinel"),
-            "return { ok = true }\n"
-        );
+        assert!(sentinel.is_file(), "target file MUST survive junction/symlink removal");
+        assert_eq!(fs::read_to_string(&sentinel).expect("read sentinel"), "return { ok = true }\n");
     }
 }

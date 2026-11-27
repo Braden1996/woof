@@ -55,17 +55,10 @@ pub enum WoofError {
     OfflineCacheMiss { resource: String },
 
     #[error("SHA-256 mismatch for '{resource}': expected {expected}, got {actual}")]
-    HashMismatch {
-        resource: String,
-        expected: String,
-        actual: String,
-    },
+    HashMismatch { resource: String, expected: String, actual: String },
 
     #[error("checksum for '{filename}' not found in '{checksums_source}'")]
-    ChecksumNotFound {
-        filename: String,
-        checksums_source: String,
-    },
+    ChecksumNotFound { filename: String, checksums_source: String },
 
     #[error("invalid SHA-256 digest '{0}': expected 64 hexadecimal characters")]
     InvalidHash(String),
@@ -80,11 +73,7 @@ pub enum WoofError {
     DependencyCycle(Vec<String>),
 
     #[error("conflicting dependency '{alias}': existing '{existing}' vs incoming '{incoming}'")]
-    DependencyConflict {
-        alias: String,
-        existing: String,
-        incoming: String,
-    },
+    DependencyConflict { alias: String, existing: String, incoming: String },
 
     #[error("integrity check failed:\n  - {}", .0.join("\n  - "))]
     IntegrityCheckFailed(Vec<String>),
@@ -95,9 +84,6 @@ pub enum WoofError {
 
 impl WoofError {
     pub(crate) fn io(path: impl Into<PathBuf>, source: std::io::Error) -> Self {
-        Self::Io {
-            path: path.into(),
-            source,
-        }
+        Self::Io { path: path.into(), source }
     }
 }

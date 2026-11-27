@@ -1,0 +1,75 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Install toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-${{ matrix.os }}
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Run test suite
+        run: cargo test --workspace --locked
+      - name: Compile benchmarks
+        run: cargo bench --workspace --no-run --locked
+      - name: Build rustdoc
+        if: matrix.os == 'ubuntu-24.04'
+        run: cargo doc --workspace --no-deps --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - name: Verify crates.io packaging
+        if: matrix.os == 'ubuntu-24.04'
+        run: cargo package --workspace --locked --no-verify
+
+  hygiene:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Verify GitHub Actions commit pinning and permissions
+        run: .github/scripts/pins.sh
+      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        with:
+          tool: typos-cli@1.52.2,taplo-cli@0.10.0,cargo-machete@0.10.1,cargo-deny@0.21.0,actionlint@1.7.7,zizmor@1.11.0
+      - name: Spellcheck
+        run: typos
+      - name: Check TOML formatting
+        run: taplo fmt --check
+      - name: Check unused Cargo dependencies
+        run: cargo machete
+      - name: Audit licenses, advisories, and sources
+        run: cargo deny check
+      - name: Lint GitHub Actions workflows
+        run: actionlint
+      - name: Security-audit GitHub Actions workflows
+        run: zizmor .github/workflows

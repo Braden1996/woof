@@ -64,20 +64,10 @@ pub async fn resolve_project(
     // Collect direct dependencies from the root manifest + all workspace members.
     let mut root_edges: Vec<(PathBuf, String, DependencySpec, bool)> = Vec::new();
     for (alias, spec) in &root_manifest.dependencies {
-        root_edges.push((
-            project_root.to_path_buf(),
-            alias.clone(),
-            spec.clone(),
-            false,
-        ));
+        root_edges.push((project_root.to_path_buf(), alias.clone(), spec.clone(), false));
     }
     for (alias, spec) in &root_manifest.dev_dependencies {
-        root_edges.push((
-            project_root.to_path_buf(),
-            alias.clone(),
-            spec.clone(),
-            true,
-        ));
+        root_edges.push((project_root.to_path_buf(), alias.clone(), spec.clone(), true));
     }
 
     let member_dirs = root_manifest.workspace_member_dirs(project_root)?;
@@ -94,8 +84,7 @@ pub async fn resolve_project(
 
     let mut stack = Vec::new();
     for (base_dir, alias, spec, is_dev) in root_edges {
-        ctx.resolve_edge(&base_dir, &alias, &spec, true, is_dev, &mut stack)
-            .await?;
+        ctx.resolve_edge(&base_dir, &alias, &spec, true, is_dev, &mut stack).await?;
     }
 
     let packages: Vec<ResolvedPackage> = ctx.resolved_by_id.into_values().collect();
@@ -112,10 +101,7 @@ pub async fn resolve_project(
         ));
     }
 
-    Ok(ResolutionResult {
-        packages,
-        lockfile: new_lockfile,
-    })
+    Ok(ResolutionResult { packages, lockfile: new_lockfile })
 }
 
 struct ResolverContext {
@@ -163,8 +149,7 @@ impl ResolverContext {
                         });
                     }
                 } else {
-                    self.direct_alias_to_id
-                        .insert(alias.to_string(), pkg_id.clone());
+                    self.direct_alias_to_id.insert(alias.to_string(), pkg_id.clone());
                 }
             }
 
@@ -179,11 +164,8 @@ impl ResolverContext {
                 return Ok(pkg_id);
             }
 
-            let prior_locked = self
-                .existing_lock
-                .as_ref()
-                .and_then(|l| l.find_by_id(&pkg_id))
-                .cloned();
+            let prior_locked =
+                self.existing_lock.as_ref().and_then(|l| l.find_by_id(&pkg_id)).cloned();
 
             if self.frozen && prior_locked.is_none() {
                 return Err(WoofError::LockfileDrift(format!(
@@ -209,9 +191,7 @@ impl ResolverContext {
                         let tree_sha256 = hash_directory_tree(&canonical_dir)?;
                         let rel_from_root = relativize_for_lock(&self.project_root, &canonical_dir);
                         (
-                            LockedSource::Path {
-                                path: rel_from_root,
-                            },
+                            LockedSource::Path { path: rel_from_root },
                             Vec::new(),
                             tree_sha256,
                             canonical_dir,
@@ -314,11 +294,7 @@ impl ResolverContext {
                         (locked_src, artifacts, tree_sha256, tree_dir, false)
                     }
 
-                    DependencySource::Url {
-                        url,
-                        sha256,
-                        checksums,
-                    } => {
+                    DependencySource::Url { url, sha256, checksums } => {
                         let filename = filename_from_url(&url);
                         let expected = self
                             .determine_expected_hash(
@@ -329,18 +305,12 @@ impl ResolverContext {
                             )
                             .await?;
 
-                        let locked_src = LockedSource::Url {
-                            url: url.clone(),
-                            strip_prefix: spec.strip_prefix,
-                        };
+                        let locked_src =
+                            LockedSource::Url { url: url.clone(), strip_prefix: spec.strip_prefix };
 
                         let (artifacts, tree_sha256, tree_dir) = self
                             .fetch_and_extract_to_cas(
-                                vec![BlobFetchRequest {
-                                    filename,
-                                    url,
-                                    expected_sha256: expected,
-                                }],
+                                vec![BlobFetchRequest { filename, url, expected_sha256: expected }],
                                 prior_locked.as_ref(),
                                 spec.strip_prefix,
                             )
@@ -361,22 +331,13 @@ impl ResolverContext {
             let nested_pkg = nested_manifest.as_ref().and_then(|m| m.package.as_ref());
 
             let kind = spec.kind.or_else(|| nested_pkg.map(|p| p.kind)).unwrap_or(
-                if spec.definitions.is_empty() {
-                    PackageKind::Library
-                } else {
-                    PackageKind::Types
-                },
+                if spec.definitions.is_empty() { PackageKind::Library } else { PackageKind::Types },
             );
 
-            let target = spec
-                .target
-                .or_else(|| nested_pkg.map(|p| p.target))
-                .unwrap_or(TargetRuntime::Luau);
+            let target =
+                spec.target.or_else(|| nested_pkg.map(|p| p.target)).unwrap_or(TargetRuntime::Luau);
 
-            let entry = spec
-                .entry
-                .clone()
-                .or_else(|| nested_pkg.and_then(|p| p.entry.clone()));
+            let entry = spec.entry.clone().or_else(|| nested_pkg.and_then(|p| p.entry.clone()));
 
             let mut definitions_set = BTreeSet::new();
             if let Some(p) = nested_pkg {
@@ -426,14 +387,8 @@ impl ResolverContext {
                 dependencies: dep_ids,
             };
 
-            self.resolved_by_id.insert(
-                pkg_id.clone(),
-                ResolvedPackage {
-                    locked,
-                    source_tree_dir,
-                    is_local_path,
-                },
-            );
+            self.resolved_by_id
+                .insert(pkg_id.clone(), ResolvedPackage { locked, source_tree_dir, is_local_path });
 
             Ok(pkg_id)
         })
@@ -447,10 +402,7 @@ impl ResolverContext {
         checksums_url: Option<&str>,
     ) -> Result<Option<String>> {
         let locked_hash = prior_locked.and_then(|lp| {
-            lp.artifacts
-                .iter()
-                .find(|a| a.filename == filename)
-                .map(|a| a.sha256.clone())
+            lp.artifacts.iter().find(|a| a.filename == filename).map(|a| a.sha256.clone())
         });
 
         // If explicit hash is specified AND we are frozen, it must match the lockfile.
@@ -489,13 +441,16 @@ impl ResolverContext {
                 .and_then(|m| m.get(filename))
                 .cloned()
                 .ok_or_else(|| WoofError::ChecksumNotFound {
-                    filename: filename.to_string(),
-                    checksums_source: sums_url.to_string(),
-                })?;
+                filename: filename.to_string(),
+                checksums_source: sums_url.to_string(),
+            })?;
             return Ok(Some(digest));
         }
 
-        Ok(None)
+        Err(WoofError::ChecksumNotFound {
+            filename: filename.to_string(),
+            checksums_source: "manifest (`sha256` / `checksums`) and woof.lock".to_string(),
+        })
     }
 
     async fn fetch_and_extract_to_cas(
@@ -517,24 +472,15 @@ impl ResolverContext {
                     })
                 });
             if all_match_locked
-                && let Some(verified_tree) = self
-                    .fetcher
-                    .store()
-                    .get_verified_tree(&locked.tree_sha256)?
+                && let Some(verified_tree) =
+                    self.fetcher.store().get_verified_tree(&locked.tree_sha256)?
             {
-                return Ok((
-                    locked.artifacts.clone(),
-                    locked.tree_sha256.clone(),
-                    verified_tree,
-                ));
+                return Ok((locked.artifacts.clone(), locked.tree_sha256.clone(), verified_tree));
             }
         }
 
         // Fetch all blobs in parallel (each verified via streaming SHA-256 and cached in CAS).
-        let fetched = self
-            .fetcher
-            .fetch_blobs_parallel(requests, self.max_concurrency)
-            .await?;
+        let fetched = self.fetcher.fetch_blobs_parallel(requests, self.max_concurrency).await?;
 
         let artifacts: Vec<LockedArtifact> = fetched
             .iter()
@@ -581,12 +527,10 @@ fn compute_package_id(
     source: &DependencySource,
 ) -> String {
     match source {
-        DependencySource::GithubSingleAsset {
-            repo, tag, asset, ..
-        } => format!("github:{repo}@{tag}:{asset}"),
-        DependencySource::GithubMultiAsset {
-            repo, tag, assets, ..
-        } => {
+        DependencySource::GithubSingleAsset { repo, tag, asset, .. } => {
+            format!("github:{repo}@{tag}:{asset}")
+        }
+        DependencySource::GithubMultiAsset { repo, tag, assets, .. } => {
             let names: Vec<&str> = assets.keys().map(String::as_str).collect();
             format!("github:{repo}@{tag}:[{}]", names.join(","))
         }
@@ -614,12 +558,7 @@ fn relativize_for_lock(project_root: &Path, target: &Path) -> String {
 fn filename_from_url(url: &str) -> String {
     let no_query = url.split('?').next().unwrap_or(url);
     let no_frag = no_query.split('#').next().unwrap_or(no_query);
-    no_frag
-        .rsplit('/')
-        .next()
-        .filter(|s| !s.is_empty())
-        .unwrap_or("artifact")
-        .to_string()
+    no_frag.rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or("artifact").to_string()
 }
 
 fn discover_top_level_d_luau(dir: &Path) -> Vec<String> {

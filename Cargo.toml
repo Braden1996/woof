@@ -8,6 +8,7 @@ edition = "2024"
 rust-version = "1.85"
 license = "MIT"
 repository = "https://github.com/Braden1996/woof"
+readme = "README.md"
 authors = ["Braden Marshall <me+github@bradenm.co.uk>"]
 keywords = ["luau", "package-manager", "lune", "wow", "sergeant"]
 categories = ["command-line-utilities", "development-tools"]
@@ -24,7 +25,7 @@ dbg_macro = "deny"
 todo = "deny"
 unimplemented = "deny"
 unwrap_used = "deny"
-expect_used = "warn"
+expect_used = "deny"
 module_name_repetitions = "allow"
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"
@@ -32,7 +33,7 @@ must_use_candidate = "allow"
 struct_excessive_bools = "allow"
 
 [workspace.dependencies]
-woof-core = { path = "crates/woof-core" }
+woof-core = { version = "0.1.0", path = "crates/woof-core" }
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
 criterion = "0.5"
@@ -55,6 +56,7 @@ tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "sync", "io-util", "net"] }
 toml = "0.8"
+toml_edit = "0.22"
 walkdir = "2"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 

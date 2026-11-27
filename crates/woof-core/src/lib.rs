@@ -9,6 +9,7 @@ pub mod error;
 pub mod fetch;
 pub mod hash;
 pub mod link;
+pub mod lint;
 pub mod lockfile;
 pub mod manifest;
 pub mod ops;
