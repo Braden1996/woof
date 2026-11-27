@@ -132,10 +132,13 @@ fn bench_lockfile_roundtrip(c: &mut Criterion) {
                 sha256: "0123456789abcdef".repeat(4),
             }],
             tree_sha256: "fedcba9876543210".repeat(4),
+            package_dir: None,
+            alias_target: None,
             subpath: Some("src".to_string()),
             entry: Some("src/init.luau".to_string()),
             definitions: Vec::new(),
             dependencies: Vec::new(),
+            dependency_aliases: std::collections::BTreeMap::new(),
         })
         .collect();
 

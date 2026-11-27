@@ -57,7 +57,7 @@ enum Commands {
         offline: bool,
     },
 
-    /// Install dependencies into luau_packages/, emit .woof-graph.json, and sync .luaurc.
+    /// Install dependencies into luau_packages/, stamp .woof.lock, and sync .luaurc.
     Install {
         /// Require woof.lock to exist and match woof.toml exactly without modifying it.
         #[arg(long)]

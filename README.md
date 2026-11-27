@@ -39,7 +39,7 @@ If you write [Luau](https://luau.org/) outside of Roblox Studio—for example [L
 - **Global cache with hardlinks.** Downloaded archives and extracted trees are verified by SHA-256 and stored once per machine. Projects link files from the cache instead of copying them into every checkout.
 - **No postinstall scripts.** Installing dependencies never executes arbitrary shell commands or Lua code from third-party packages.
 - **Safe `.luaurc` updates.** `woof` merges its own package aliases into `.luaurc` and leaves your existing settings (`languageMode`, manual aliases like `lune`, lint options) alone.
-- **Works with `luau-lsp`, `darklua`, and [Sergeant](https://github.com/Braden1996/sergeant).** Every install writes `luau_packages/.woof-graph.json`, giving editors, bundlers, and build tools the exact paths to installed packages and `.d.luau` type files.
+- **Works with `luau-lsp`, `darklua`, and [Sergeant](https://github.com/Braden1996/sergeant).** Every install stamps `luau_packages/.woof.lock` (a verbatim copy of `woof.lock`), giving editors, bundlers, and build tools one canonical lockfile with exact paths to installed packages, require aliases, and `.d.luau` type files.
 
 ---
 
@@ -102,9 +102,8 @@ woof install
 
 This creates:
 
-- **`woof.lock`** — Canonical lockfile recording exact URLs, artifact SHA-256 hashes, extracted tree hashes, and transitive edges. Commit this file.
-- **`luau_packages/`** — Materialized packages linked from the global cache. Add this directory to `.gitignore`.
-- **`luau_packages/.woof-graph.json`** — Machine-readable list of installed packages, require aliases, and `.d.luau` definition paths.
+- **`woof.lock`** — Canonical lockfile recording exact URLs, artifact SHA-256 hashes, extracted tree hashes, resolved package/alias paths, `.d.luau` definitions, and transitive edges. Commit this file.
+- **`luau_packages/`** — Materialized packages linked from the global cache (with a hidden `luau_packages/.woof.lock` install receipt matching `woof.lock`). Add this directory to `.gitignore`.
 - **`.luaurc`** — Updated with `@alias` entries for direct library dependencies (type-only packages stay out of require aliases and go to `definitions` instead).
 
 ### 3. CI and offline installs
@@ -134,7 +133,7 @@ woof check
 | Command            | What it does                                                                                                                                                                                                  |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `woof init`        | Creates a starter `woof.toml` (`--name`, `--kind`, `--target`, `--workspace`, `--force`).                                                                                                                     |
-| `woof install`     | Resolves dependencies, verifies SHA-256, populates `luau_packages/`, writes `.woof-graph.json`, and updates `.luaurc`. Supports `--frozen`, `--offline`, `--dry-run`, and `--link-mode auto\|hardlink\|copy`. |
+| `woof install`     | Resolves dependencies, verifies SHA-256, populates `luau_packages/`, stamps `luau_packages/.woof.lock`, and updates `.luaurc`. Supports `--frozen`, `--offline`, `--dry-run`, and `--link-mode auto\|hardlink\|copy`. |
 | `woof lock`        | Resolves and updates `woof.lock` without changing `luau_packages/`. Supports `--offline`.                                                                                                                     |
 | `woof check`       | Verifies `woof.lock` matches `woof.toml`, checks CAS blobs, and re-hashes every materialized tree under `luau_packages/`.                                                                                     |
 | `woof lint`        | Audits root and workspace member `woof.toml` files for version drift, alias conflicts, missing entry/definition paths, and unpinned hashes (`--json` supported).                                              |
@@ -171,7 +170,7 @@ Inside a project, `woof` uses a `pnpm`-style layout:
 luau_packages/
 ├── .woof/pkgs/<alias>@<tree-hash>/   # hardlinked from the global store (falls back to copy across volumes)
 ├── <alias>/                          # Windows NTFS junction (or Unix symlink) -> .woof/pkgs/...
-└── .woof-graph.json                  # package metadata, aliases, and .d.luau paths
+└── .woof.lock                        # verbatim copy of installed woof.lock for exact drift detection
 ```
 
 Using NTFS directory junctions on Windows means no Administrator privileges or Developer Mode are needed. When removing `luau_packages/` (`woof clean` or re-installs), `woof` checks reparse-point metadata before recursing so junctions are unlinked without touching local path dependency targets.
@@ -200,8 +199,8 @@ When `"woof"` is enabled in `sergeant.jsonc`:
 
 - `sgt install [--frozen]` delegates to `woof install [--frozen]` when `woof.toml` is present.
 - Sergeant excludes `luau_packages/` from source formatting and linting (`stylua`, `selene`).
-- `luau-lsp` typechecks and Lua 5.1 builds read `luau_packages/.woof-graph.json` to load external `.d.luau` definitions, mount `luau_packages/` into isolated views, and include `woof.lock` in cache keys.
-- `sgt check` and `sgt doctor [--fix]` verify that `luau_packages/.woof-graph.json` exists and matches `woof.lock`.
+- `luau-lsp` typechecks and Lua 5.1 builds read `woof.lock` directly to load external `.d.luau` definitions, stage `luau_packages/` into isolated views, and include `woof.toml` / `woof.lock` (plus live local `path` deps) in cache keys.
+- `sgt check` and `sgt doctor [--fix]` verify that `luau_packages/.woof.lock` exists and matches `woof.lock` byte-for-byte.
 
 ---
 

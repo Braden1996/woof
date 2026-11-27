@@ -1,13 +1,20 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Result, WoofError};
+use crate::hash::to_posix_path;
+use crate::link::{PACKAGES_DIR_NAME, VIRTUAL_STORE_DIR, sanitize_slot_name};
 use crate::manifest::{PackageKind, TargetRuntime};
 
-/// Canonical lockfile filename.
+/// Canonical lockfile filename committed at the workspace root.
 pub const LOCKFILE_FILENAME: &str = "woof.lock";
+
+/// Hidden installed lockfile receipt written inside `luau_packages/` (byte-for-byte copy of
+/// `woof.lock`, analogous to `node_modules/.package-lock.json` / `node_modules/.pnpm/lock.yaml`).
+pub const INSTALLED_LOCK_FILENAME: &str = ".woof.lock";
 
 /// Current lockfile schema version.
 pub const LOCKFILE_VERSION: u32 = 1;
@@ -40,6 +47,10 @@ pub struct LockedPackage {
     pub artifacts: Vec<LockedArtifact>,
     pub tree_sha256: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias_target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subpath: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry: Option<String>,
@@ -47,6 +58,56 @@ pub struct LockedPackage {
     pub definitions: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dependencies: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub dependency_aliases: BTreeMap<String, String>,
+}
+
+impl LockedPackage {
+    /// Returns `true` when this package materializes nested transitive dependencies inside a
+    /// slot wrapper (`<slot>/pkg/`) so `<slot>/.luaurc` sits cleanly above the untouched CAS tree.
+    pub fn uses_nested_wrapper(&self) -> bool {
+        !matches!(self.source, LockedSource::Path { .. }) && !self.dependencies.is_empty()
+    }
+
+    /// Deterministic relative path to the package's root files inside `luau_packages/`.
+    pub fn effective_package_dir(&self) -> String {
+        if let Some(dir) = &self.package_dir
+            && !dir.trim().is_empty()
+        {
+            return dir.clone();
+        }
+        let base = if self.direct {
+            format!("{PACKAGES_DIR_NAME}/{}", self.alias)
+        } else {
+            let short = &self.tree_sha256[..16.min(self.tree_sha256.len())];
+            let slot = format!("{}@{short}", sanitize_slot_name(&self.alias));
+            format!("{PACKAGES_DIR_NAME}/{VIRTUAL_STORE_DIR}/{slot}")
+        };
+        if self.uses_nested_wrapper() { format!("{base}/pkg") } else { base }
+    }
+
+    /// Deterministic relative path exposed as the `.luaurc` alias target (incorporating `subpath`).
+    pub fn effective_alias_target(&self) -> String {
+        if let Some(target) = &self.alias_target
+            && !target.trim().is_empty()
+        {
+            return target.clone();
+        }
+        let pkg_dir = self.effective_package_dir();
+        match &self.subpath {
+            Some(sub) if !sub.trim().is_empty() => {
+                let clean = to_posix_path(Path::new(sub));
+                if clean.is_empty() { pkg_dir } else { format!("{pkg_dir}/{clean}") }
+            }
+            _ => pkg_dir,
+        }
+    }
+
+    /// Returns `true` if this package should be exposed as a direct require alias in root `.luaurc`.
+    pub fn exposes_root_alias(&self) -> bool {
+        self.direct
+            && (self.kind != PackageKind::Types || self.entry.is_some() || self.subpath.is_some())
+    }
 }
 
 /// Pinned package source coordinates.
@@ -145,5 +206,45 @@ impl Lockfile {
     /// Lookup a locked package by its stable package ID.
     pub fn find_by_id(&self, id: &str) -> Option<&LockedPackage> {
         self.packages.iter().find(|p| p.id == id)
+    }
+
+    /// Compute root `.luaurc` managed aliases (`alias -> "./luau_packages/..."`) from this lockfile.
+    pub fn managed_aliases(&self) -> BTreeMap<String, String> {
+        let mut aliases = BTreeMap::new();
+        for pkg in &self.packages {
+            if pkg.exposes_root_alias() {
+                aliases.insert(pkg.alias.clone(), format!("./{}", pkg.effective_alias_target()));
+            }
+        }
+        aliases
+    }
+
+    /// Compute sorted, deduplicated `.d.luau` definition paths relative to project root.
+    pub fn definitions(&self) -> Vec<String> {
+        let mut defs = BTreeSet::new();
+        for pkg in &self.packages {
+            let pkg_dir = pkg.effective_package_dir();
+            for def in &pkg.definitions {
+                defs.insert(format!("{pkg_dir}/{}", to_posix_path(Path::new(def))));
+            }
+        }
+        defs.into_iter().collect()
+    }
+
+    /// Path to the hidden installed lockfile receipt (`luau_packages/.woof.lock`).
+    pub fn installed_lock_path(project_root: &Path) -> PathBuf {
+        project_root.join(PACKAGES_DIR_NAME).join(INSTALLED_LOCK_FILENAME)
+    }
+
+    /// Read the installed lockfile receipt from `luau_packages/.woof.lock` if present.
+    pub fn read_installed(project_root: &Path) -> Option<Self> {
+        Self::load(&Self::installed_lock_path(project_root)).ok()
+    }
+
+    /// Write an exact canonical copy of this lockfile to `luau_packages/.woof.lock`.
+    pub fn write_installed(&self, project_root: &Path) -> Result<PathBuf> {
+        let path = Self::installed_lock_path(project_root);
+        self.write(&path)?;
+        Ok(path)
     }
 }

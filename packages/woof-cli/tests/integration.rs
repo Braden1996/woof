@@ -10,10 +10,10 @@ use std::sync::Arc;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use woof_core::emit::{GRAPH_FILENAME, WoofGraph};
+use woof_core::emit::GRAPH_FILENAME;
 use woof_core::error::WoofError;
 use woof_core::link::{LinkMode, PACKAGES_DIR_NAME, is_reparse_or_symlink};
-use woof_core::lockfile::LOCKFILE_FILENAME;
+use woof_core::lockfile::{INSTALLED_LOCK_FILENAME, LOCKFILE_FILENAME, Lockfile};
 use woof_core::ops::{self, InitOptions, InstallOptions, LockOptions};
 use woof_core::{PackageKind, Store, TargetRuntime};
 use zip::write::SimpleFileOptions;
@@ -210,22 +210,29 @@ wow-types = {{ github = "Braden1996/wow-forever-luau-types", tag = "v0.6.0", kin
     assert!(project_dir.join("luau_packages/wow-types/wow-forever.d.luau").is_file());
     assert!(project_dir.join("luau_packages/wow-types/api-shapes.json").is_file());
 
-    // Check `.woof-graph.json`.
-    let graph_raw = fs::read_to_string(project_dir.join(PACKAGES_DIR_NAME).join(GRAPH_FILENAME))
-        .expect("read graph");
-    let graph: WoofGraph = serde_json::from_str(&graph_raw).expect("parse graph");
-    assert_eq!(graph.schema_version, 1);
-    assert_eq!(graph.definitions, vec!["luau_packages/wow-types/wow-forever.d.luau"]);
-    assert_eq!(
-        graph.aliases.get("truemyth").map(String::as_str),
-        Some("./luau_packages/truemyth/src")
+    // Check `luau_packages/.woof.lock` matches `woof.lock` byte-for-byte and carries aliases/defs.
+    let lock_bytes =
+        fs::read_to_string(project_dir.join(LOCKFILE_FILENAME)).expect("read woof.lock");
+    let installed_lock_bytes = fs::read_to_string(
+        project_dir.join(PACKAGES_DIR_NAME).join(woof_core::lockfile::INSTALLED_LOCK_FILENAME),
+    )
+    .expect("read luau_packages/.woof.lock");
+    assert_eq!(installed_lock_bytes, lock_bytes);
+    assert!(
+        !project_dir.join(PACKAGES_DIR_NAME).join(GRAPH_FILENAME).exists(),
+        "woof should not emit a separate .woof-graph.json file"
     );
+
+    let parsed_lock = Lockfile::load(&project_dir.join(LOCKFILE_FILENAME)).expect("load woof.lock");
+    assert_eq!(parsed_lock.definitions(), vec!["luau_packages/wow-types/wow-forever.d.luau"]);
+    let managed = parsed_lock.managed_aliases();
+    assert_eq!(managed.get("truemyth").map(String::as_str), Some("./luau_packages/truemyth/src"));
     assert_eq!(
-        graph.aliases.get("forevermyth").map(String::as_str),
+        managed.get("forevermyth").map(String::as_str),
         Some("./luau_packages/forevermyth/src")
     );
     // Type-only package should NOT pollute require aliases.
-    assert!(!graph.aliases.contains_key("wow-types"));
+    assert!(!managed.contains_key("wow-types"));
 
     // Check `.luaurc` preserved user settings & user alias.
     let luaurc_val: serde_json::Value = serde_json::from_str(
@@ -522,4 +529,103 @@ fn cli_binary_init_and_store_path_smoke_test() {
         String::from_utf8_lossy(&store_path_out.stdout).trim(),
         store_dir.to_str().expect("utf8 path")
     );
+}
+
+#[tokio::test]
+async fn transitive_deps_emit_nested_luaurc_and_pass_integrity_check() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project_dir = tmp.path().join("app");
+    let store_dir = tmp.path().join("store");
+    fs::create_dir_all(&project_dir).expect("mkdir app");
+
+    // Package B (leaf)
+    let leaf_zip = build_zip_bytes(&[
+        ("leaf-1.0.0/src/init.luau", b"return { value = 42 }\n"),
+        ("leaf-1.0.0/woof.toml", b"[package]\nname = \"leaf\"\nversion = \"1.0.0\"\n"),
+    ]);
+    let leaf_sha = sha256_hex(&leaf_zip);
+
+    // Start mock server first so pkg A's manifest can point to its base_url.
+    let mut routes = BTreeMap::new();
+    routes.insert("/org/leaf/releases/download/v1.0.0/leaf-1.0.0.zip".to_string(), leaf_zip);
+    routes.insert(
+        "/org/leaf/releases/download/v1.0.0/SHA256SUMS".to_string(),
+        format!("{leaf_sha}  leaf-1.0.0.zip\n").into_bytes(),
+    );
+    let leaf_server = MockHttpServer::start(routes).await;
+
+    // Package A depends on Package B under alias `inner_leaf`.
+    let pkg_a_toml = format!(
+        "[package]\nname = \"mid\"\nversion = \"1.0.0\"\n\n\
+         [dependencies]\n\
+         inner_leaf = {{ github = \"org/leaf\", tag = \"v1.0.0\", asset = \"leaf-1.0.0.zip\", subpath = \"src\", strip_prefix = true, github_base_url = \"{}\" }}\n",
+        leaf_server.base_url
+    );
+    let mid_zip = build_zip_bytes(&[
+        ("mid-1.0.0/src/init.luau", b"local Leaf = require(\"@inner_leaf\")\nreturn Leaf\n"),
+        ("mid-1.0.0/woof.toml", pkg_a_toml.as_bytes()),
+    ]);
+    let mid_sha = sha256_hex(&mid_zip);
+
+    let mut mid_routes = BTreeMap::new();
+    mid_routes.insert("/org/mid/releases/download/v1.0.0/mid-1.0.0.zip".to_string(), mid_zip);
+    mid_routes.insert(
+        "/org/mid/releases/download/v1.0.0/SHA256SUMS".to_string(),
+        format!("{mid_sha}  mid-1.0.0.zip\n").into_bytes(),
+    );
+    let mid_server = MockHttpServer::start(mid_routes).await;
+
+    fs::write(
+        project_dir.join("woof.toml"),
+        format!(
+            "[package]\nname = \"app\"\n\n\
+             [dependencies]\n\
+             mid = {{ github = \"org/mid\", tag = \"v1.0.0\", asset = \"mid-1.0.0.zip\", subpath = \"src\", strip_prefix = true, github_base_url = \"{}\" }}\n",
+            mid_server.base_url
+        ),
+    )
+    .expect("write root woof.toml");
+
+    let store = Store::open(store_dir).expect("open store");
+    let report =
+        ops::install(&project_dir, &store, InstallOptions::default()).await.expect("install");
+    assert_eq!(report.package_count, 2);
+    assert_eq!(report.direct_count, 1);
+
+    // Direct package `mid` has nested deps so it uses `<slot>/pkg/` with `.luaurc` above `pkg/`.
+    assert!(project_dir.join("luau_packages/mid/pkg/src/init.luau").is_file());
+    assert!(project_dir.join("luau_packages/mid/luau_packages/inner_leaf/src/init.luau").is_file());
+
+    let nested_luaurc: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(project_dir.join("luau_packages/mid/.luaurc"))
+            .expect("read nested .luaurc"),
+    )
+    .expect("parse nested .luaurc");
+    assert_eq!(nested_luaurc["aliases"]["inner_leaf"], "./luau_packages/inner_leaf/src");
+
+    let root_luaurc: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(project_dir.join(".luaurc")).expect("read root .luaurc"),
+    )
+    .expect("parse root .luaurc");
+    assert_eq!(root_luaurc["aliases"]["mid"], "./luau_packages/mid/pkg/src");
+    assert!(root_luaurc["aliases"].get("inner_leaf").is_none());
+
+    // `woof.lock` carries `package_dir`, `alias_target`, and `dependency_aliases`.
+    let lock = Lockfile::load(&project_dir.join(LOCKFILE_FILENAME)).expect("load lock");
+    let mid_pkg = lock.packages.iter().find(|p| p.alias == "mid").expect("mid pkg");
+    assert_eq!(mid_pkg.package_dir.as_deref(), Some("luau_packages/mid/pkg"));
+    assert_eq!(mid_pkg.alias_target.as_deref(), Some("luau_packages/mid/pkg/src"));
+    assert!(mid_pkg.dependency_aliases.contains_key("inner_leaf"));
+
+    // Integrity check passes on transitive packages (untouched CAS tree under `pkg/`).
+    let checked = ops::check(&project_dir, &store).await.expect("woof check passes");
+    assert_eq!(checked.verified_packages, 2);
+
+    // Tampering with `luau_packages/.woof.lock` fails `woof check`.
+    fs::write(project_dir.join(PACKAGES_DIR_NAME).join(INSTALLED_LOCK_FILENAME), "# drifted\n")
+        .expect("corrupt receipt");
+    assert!(ops::check(&project_dir, &store).await.is_err());
+
+    mid_server.stop();
+    leaf_server.stop();
 }

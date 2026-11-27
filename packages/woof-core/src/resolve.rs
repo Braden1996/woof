@@ -87,7 +87,15 @@ pub async fn resolve_project(
         ctx.resolve_edge(&base_dir, &alias, &spec, true, is_dev, &mut stack).await?;
     }
 
-    let packages: Vec<ResolvedPackage> = ctx.resolved_by_id.into_values().collect();
+    let mut packages: Vec<ResolvedPackage> = ctx.resolved_by_id.into_values().collect();
+    for pkg in &mut packages {
+        pkg.locked.package_dir = None;
+        pkg.locked.alias_target = None;
+        let dir = pkg.locked.effective_package_dir();
+        let target = pkg.locked.effective_alias_target();
+        pkg.locked.package_dir = Some(dir);
+        pkg.locked.alias_target = Some(target);
+    }
     let locked_pkgs: Vec<LockedPackage> = packages.iter().map(|p| p.locked.clone()).collect();
     let new_lockfile = Lockfile::new(locked_pkgs);
 
@@ -359,11 +367,13 @@ impl ResolverContext {
             // Recursively resolve transitive dependencies declared in the package's `woof.toml`.
             stack.push(pkg_id.clone());
             let mut dep_ids = Vec::new();
+            let mut dep_aliases = BTreeMap::new();
             if let Some(nested) = &nested_manifest {
                 for (child_alias, child_spec) in &nested.dependencies {
                     let child_id = self
                         .resolve_edge(&source_tree_dir, child_alias, child_spec, false, dev, stack)
                         .await?;
+                    dep_aliases.insert(child_alias.clone(), child_id.clone());
                     dep_ids.push(child_id);
                 }
             }
@@ -381,10 +391,13 @@ impl ResolverContext {
                 source: locked_source,
                 artifacts,
                 tree_sha256,
+                package_dir: None,
+                alias_target: None,
                 subpath: spec.subpath.clone(),
                 entry,
                 definitions,
                 dependencies: dep_ids,
+                dependency_aliases: dep_aliases,
             };
 
             self.resolved_by_id

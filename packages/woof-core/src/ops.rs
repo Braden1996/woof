@@ -3,14 +3,13 @@ use std::path::{Path, PathBuf};
 
 use crate::emit::{
     WoofGraph, build_graph, prune_luaurc_managed_aliases, read_existing_graph, sync_luaurc,
-    write_graph,
 };
 use crate::error::{Result, WoofError};
 use crate::fetch::Fetcher;
 use crate::hash::hash_directory_tree;
 use crate::link::{LinkMode, PACKAGES_DIR_NAME, materialize_project, safe_remove_dir_all};
 use crate::lint::{LintReport, SyncReport, lint_workspace, sync_workspace};
-use crate::lockfile::{LOCKFILE_FILENAME, Lockfile};
+use crate::lockfile::{INSTALLED_LOCK_FILENAME, LOCKFILE_FILENAME, Lockfile};
 use crate::manifest::{MANIFEST_FILENAME, Manifest, PackageKind, TargetRuntime};
 use crate::resolve::{ResolveOptions, resolve_project};
 use crate::store::{PruneReport, Store};
@@ -118,7 +117,7 @@ pub async fn lock(project_root: &Path, store: &Store, options: LockOptions) -> R
 }
 
 /// Resolve, verify, fetch into the global CAS store, materialize `luau_packages/`,
-/// emit `.woof-graph.json`, and synchronize `.luaurc`.
+/// stamp `luau_packages/.woof.lock`, and synchronize `.luaurc`.
 pub async fn install(
     project_root: &Path,
     store: &Store,
@@ -139,17 +138,10 @@ pub async fn install(
         let preview_materialized: Vec<crate::link::MaterializedPackage> = resolution
             .packages
             .iter()
-            .map(|pkg| {
-                let package_rel_dir = format!("{PACKAGES_DIR_NAME}/{}", pkg.locked.alias);
-                let alias_rel_target = match &pkg.locked.subpath {
-                    Some(sub) if !sub.trim().is_empty() => format!("{package_rel_dir}/{sub}"),
-                    _ => package_rel_dir.clone(),
-                };
-                crate::link::MaterializedPackage {
-                    resolved: pkg.clone(),
-                    package_rel_dir,
-                    alias_rel_target,
-                }
+            .map(|pkg| crate::link::MaterializedPackage {
+                resolved: pkg.clone(),
+                package_rel_dir: pkg.locked.effective_package_dir(),
+                alias_rel_target: pkg.locked.effective_alias_target(),
             })
             .collect();
         let graph = build_graph(&manifest, &preview_materialized);
@@ -164,8 +156,7 @@ pub async fn install(
     }
 
     // Preserve previously managed aliases before replacing `luau_packages/`.
-    let previously_managed =
-        read_existing_graph(project_root).map(|g| g.managed_aliases).unwrap_or_default();
+    let previously_managed = read_previously_managed_aliases(project_root);
 
     // Write lockfile unless `--frozen`.
     if !options.frozen {
@@ -176,11 +167,15 @@ pub async fn install(
     // Materialize `luau_packages/` from verified CAS trees and local paths.
     let materialized = materialize_project(project_root, &resolution.packages, options.link_mode)?;
 
-    // Emit `.woof-graph.json` and update `.luaurc` non-destructively.
+    // Stamp `luau_packages/.woof.lock` (exact canonical copy of `woof.lock`) and sync `.luaurc`.
+    resolution.lockfile.write_installed(project_root)?;
     let graph = build_graph(&manifest, &materialized);
-    write_graph(project_root, &graph)?;
-    let luaurc_updated =
-        sync_luaurc(project_root, &manifest.luaurc, &graph.aliases, &previously_managed)?;
+    let luaurc_updated = sync_luaurc(
+        project_root,
+        &manifest.luaurc,
+        &resolution.lockfile.managed_aliases(),
+        &previously_managed,
+    )?;
 
     // Register live CAS references for `woof store prune`.
     let (blobs, trees) = collect_store_refs(&resolution.lockfile);
@@ -189,18 +184,19 @@ pub async fn install(
     Ok(InstallReport {
         package_count: resolution.packages.len(),
         direct_count: resolution.packages.iter().filter(|p| p.locked.direct).count(),
-        definition_count: graph.definitions.len(),
+        definition_count: resolution.lockfile.definitions().len(),
         dry_run: false,
         graph,
         luaurc_updated,
     })
 }
 
-/// Verify `woof.lock` matches `woof.toml`, and cryptographically verify materialized trees
-/// inside `luau_packages/`.
+/// Verify `woof.lock` matches `woof.toml`, verify `luau_packages/.woof.lock` matches `woof.lock`,
+/// and cryptographically verify materialized trees inside `luau_packages/`.
 pub async fn check(project_root: &Path, store: &Store) -> Result<CheckReport> {
     let manifest = Manifest::load(&project_root.join(MANIFEST_FILENAME))?;
-    let lockfile = Lockfile::load(&project_root.join(LOCKFILE_FILENAME))?;
+    let lock_path = project_root.join(LOCKFILE_FILENAME);
+    let lockfile = Lockfile::load(&lock_path)?;
 
     // Validate lockfile matches manifest offline & frozen.
     let fetcher = Fetcher::new(store.clone(), true)?;
@@ -212,25 +208,27 @@ pub async fn check(project_root: &Path, store: &Store) -> Result<CheckReport> {
     )
     .await?;
 
-    let mut errors = Vec::new();
-    let Some(graph) = read_existing_graph(project_root) else {
+    let installed_lock_path = Lockfile::installed_lock_path(project_root);
+    let installed_bytes = fs::read(&installed_lock_path).map_err(|_| {
+        WoofError::IntegrityCheckFailed(vec![format!(
+            "missing '{PACKAGES_DIR_NAME}/{INSTALLED_LOCK_FILENAME}' (run `woof install`)"
+        )])
+    })?;
+    let expected_bytes = fs::read(&lock_path).map_err(|e| WoofError::io(&lock_path, e))?;
+    if installed_bytes != expected_bytes {
         return Err(WoofError::IntegrityCheckFailed(vec![format!(
-            "missing '{PACKAGES_DIR_NAME}/.woof-graph.json' (run `woof install`)"
+            "'{PACKAGES_DIR_NAME}/{INSTALLED_LOCK_FILENAME}' does not match '{LOCKFILE_FILENAME}' (run `woof install --frozen`)"
         )]));
-    };
+    }
 
+    let mut errors = Vec::new();
     for locked in &lockfile.packages {
         // Also verify any cached CAS blobs for this package are untampered.
         for artifact in &locked.artifacts {
             let _ = store.get_verified_blob(&artifact.sha256)?;
         }
 
-        let Some(gp) = graph.packages.iter().find(|p| p.id == locked.id) else {
-            errors.push(format!("package '{}' missing from .woof-graph.json", locked.id));
-            continue;
-        };
-
-        let installed_dir = project_root.join(&gp.package_dir);
+        let installed_dir = project_root.join(locked.effective_package_dir());
         if !installed_dir.is_dir() {
             errors.push(format!(
                 "materialized directory '{}' for '{}' is missing",
@@ -273,8 +271,7 @@ pub fn clean(project_root: &Path, store: &Store) -> Result<CleanReport> {
         crate::manifest::LuaurcConfig::default()
     };
 
-    let managed_aliases =
-        read_existing_graph(project_root).map(|g| g.managed_aliases).unwrap_or_default();
+    let managed_aliases = read_previously_managed_aliases(project_root);
     let pruned_aliases = managed_aliases.len();
 
     prune_luaurc_managed_aliases(project_root, &luaurc_cfg, &managed_aliases)?;
@@ -290,6 +287,14 @@ pub fn clean(project_root: &Path, store: &Store) -> Result<CleanReport> {
     store.unregister_project_ref(project_root)?;
 
     Ok(CleanReport { removed_packages_dir, pruned_aliases })
+}
+
+fn read_previously_managed_aliases(project_root: &Path) -> Vec<String> {
+    if let Some(installed) = Lockfile::read_installed(project_root) {
+        return installed.managed_aliases().into_keys().collect();
+    }
+    // Backward-compatible migration fallback for pre-v0.2.0 `.woof-graph.json` installs.
+    read_existing_graph(project_root).map(|g| g.managed_aliases).unwrap_or_default()
 }
 
 /// Garbage-collect unreferenced blobs and trees in the global CAS store.

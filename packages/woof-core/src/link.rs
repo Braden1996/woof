@@ -234,6 +234,13 @@ pub fn materialize_project(
                 id_to_target_dir.insert(pkg.locked.id.clone(), pkg.source_tree_dir.clone());
                 id_to_slot_rel.insert(pkg.locked.id.clone(), slot_rel);
             }
+        } else if pkg.locked.uses_nested_wrapper() {
+            // Materialize packages with transitive dependencies under `<slot>/pkg/` so
+            // `<slot>/.luaurc` and `<slot>/luau_packages/` sit cleanly above the untouched
+            // CAS tree without mutating hardlinks or affecting `tree_sha256`.
+            materialize_tree(&pkg.source_tree_dir, &slot_dir.join("pkg"), mode)?;
+            id_to_target_dir.insert(pkg.locked.id.clone(), slot_dir);
+            id_to_slot_rel.insert(pkg.locked.id.clone(), slot_rel);
         } else {
             materialize_tree(&pkg.source_tree_dir, &slot_dir, mode)?;
             id_to_target_dir.insert(pkg.locked.id.clone(), slot_dir);
@@ -241,38 +248,14 @@ pub fn materialize_project(
         }
     }
 
-    // Pass 2: wire pnpm-style nested `luau_packages/` links for transitive deps of CAS packages.
-    let id_to_pkg: BTreeMap<&str, &ResolvedPackage> =
-        packages.iter().map(|p| (p.locked.id.as_str(), p)).collect();
-
-    for pkg in packages {
-        if pkg.is_local_path || pkg.locked.dependencies.is_empty() {
-            continue;
-        }
-        let Some(parent_slot_dir) = id_to_target_dir.get(&pkg.locked.id) else {
-            continue;
-        };
-        let nested_dir = parent_slot_dir.join(PACKAGES_DIR_NAME);
-        fs::create_dir_all(&nested_dir).map_err(|e| WoofError::io(&nested_dir, e))?;
-
-        for dep_id in &pkg.locked.dependencies {
-            if let (Some(child_pkg), Some(child_target)) =
-                (id_to_pkg.get(dep_id.as_str()), id_to_target_dir.get(dep_id))
-            {
-                let link_dst = nested_dir.join(&child_pkg.locked.alias);
-                if mode == LinkMode::Copy {
-                    materialize_tree(child_target, &link_dst, LinkMode::Copy)?;
-                } else {
-                    create_dir_link(child_target, &link_dst)?;
-                }
-            }
-        }
-    }
+    // Pass 2: wire pnpm-style nested `luau_packages/` links and per-package `.luaurc`
+    // aliases for transitive deps of CAS packages so `luau-lsp` and `lune` resolve them natively.
+    wire_nested_deps(packages, &id_to_target_dir, mode)?;
 
     // Pass 3: create top-level alias links inside `luau_packages/<alias>` for direct dependencies.
     let mut materialized = Vec::with_capacity(packages.len());
     for pkg in packages {
-        let package_rel_dir = if pkg.locked.direct {
+        if pkg.locked.direct {
             let top_link = packages_dir.join(&pkg.locked.alias);
             let target_dir = id_to_target_dir.get(&pkg.locked.id).ok_or_else(|| {
                 WoofError::InvalidOperation(format!(
@@ -285,25 +268,9 @@ pub fn materialize_project(
             } else {
                 create_dir_link(target_dir, &top_link)?;
             }
-            format!("{PACKAGES_DIR_NAME}/{}", pkg.locked.alias)
-        } else {
-            id_to_slot_rel
-                .get(&pkg.locked.id)
-                .cloned()
-                .unwrap_or_else(|| format!("{PACKAGES_DIR_NAME}/{}", pkg.locked.alias))
-        };
-
-        let alias_rel_target = match &pkg.locked.subpath {
-            Some(sub) if !sub.trim().is_empty() => {
-                let clean_sub = to_posix_path(Path::new(sub));
-                if clean_sub.is_empty() {
-                    package_rel_dir.clone()
-                } else {
-                    format!("{package_rel_dir}/{clean_sub}")
-                }
-            }
-            _ => package_rel_dir.clone(),
-        };
+        }
+        let package_rel_dir = pkg.locked.effective_package_dir();
+        let alias_rel_target = pkg.locked.effective_alias_target();
 
         materialized.push(MaterializedPackage {
             resolved: pkg.clone(),
@@ -315,7 +282,76 @@ pub fn materialize_project(
     Ok(materialized)
 }
 
-fn sanitize_slot_name(alias: &str) -> String {
+fn wire_nested_deps(
+    packages: &[ResolvedPackage],
+    id_to_target_dir: &BTreeMap<String, PathBuf>,
+    mode: LinkMode,
+) -> Result<()> {
+    let id_to_pkg: BTreeMap<&str, &ResolvedPackage> =
+        packages.iter().map(|p| (p.locked.id.as_str(), p)).collect();
+
+    for pkg in packages {
+        if !pkg.locked.uses_nested_wrapper() {
+            continue;
+        }
+        let Some(parent_slot_dir) = id_to_target_dir.get(&pkg.locked.id) else {
+            continue;
+        };
+        let nested_dir = parent_slot_dir.join(PACKAGES_DIR_NAME);
+        fs::create_dir_all(&nested_dir).map_err(|e| WoofError::io(&nested_dir, e))?;
+
+        let mut dep_entries: Vec<(String, &str)> = Vec::new();
+        if pkg.locked.dependency_aliases.is_empty() {
+            for dep_id in &pkg.locked.dependencies {
+                if let Some(child_pkg) = id_to_pkg.get(dep_id.as_str()) {
+                    dep_entries.push((child_pkg.locked.alias.clone(), dep_id.as_str()));
+                }
+            }
+        } else {
+            for (dep_alias, dep_id) in &pkg.locked.dependency_aliases {
+                dep_entries.push((dep_alias.clone(), dep_id.as_str()));
+            }
+        }
+
+        let mut nested_aliases = serde_json::Map::new();
+        for (dep_alias, dep_id) in dep_entries {
+            if let (Some(child_pkg), Some(child_target)) =
+                (id_to_pkg.get(dep_id), id_to_target_dir.get(dep_id))
+            {
+                let link_dst = nested_dir.join(&dep_alias);
+                if mode == LinkMode::Copy {
+                    materialize_tree(child_target, &link_dst, LinkMode::Copy)?;
+                } else {
+                    create_dir_link(child_target, &link_dst)?;
+                }
+                let mut rel_target = format!("./{PACKAGES_DIR_NAME}/{dep_alias}");
+                if child_pkg.locked.uses_nested_wrapper() {
+                    rel_target.push_str("/pkg");
+                }
+                if let Some(sub) = &child_pkg.locked.subpath {
+                    let clean = to_posix_path(Path::new(sub));
+                    if !clean.is_empty() {
+                        rel_target.push('/');
+                        rel_target.push_str(&clean);
+                    }
+                }
+                nested_aliases.insert(dep_alias, serde_json::Value::String(rel_target));
+            }
+        }
+
+        if !nested_aliases.is_empty() {
+            let luaurc_path = parent_slot_dir.join(".luaurc");
+            let doc = serde_json::json!({ "aliases": nested_aliases });
+            let mut rendered = serde_json::to_string_pretty(&doc)
+                .map_err(|source| WoofError::Json { path: luaurc_path.clone(), source })?;
+            rendered.push('\n');
+            fs::write(&luaurc_path, rendered).map_err(|e| WoofError::io(&luaurc_path, e))?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn sanitize_slot_name(alias: &str) -> String {
     alias
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '_' })
