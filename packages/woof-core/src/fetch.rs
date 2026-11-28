@@ -41,7 +41,8 @@ pub struct Fetcher {
 }
 
 impl Fetcher {
-    /// Construct a new fetcher using pure-Rust TLS (`rustls`).
+    /// Construct a new fetcher using `rustls`, trusting the platform certificate store (or
+    /// `SSL_CERT_FILE`/`SSL_CERT_DIR` when set) alongside the bundled Mozilla roots.
     pub fn new(store: Store, offline: bool) -> Result<Self> {
         let client = Client::builder()
             .user_agent(concat!("woof/", env!("CARGO_PKG_VERSION")))
