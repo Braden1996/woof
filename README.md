@@ -50,7 +50,7 @@ Prebuilt binaries are published on [GitHub Releases](https://github.com/Braden19
 Linux and macOS:
 
 ```sh
-curl -fsSL https://github.com/Braden1996/woof/releases/download/v0.3.0/install.sh | sh
+curl -fsSL https://github.com/Braden1996/woof/releases/download/v0.3.1/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 woof --version
 ```
@@ -58,7 +58,7 @@ woof --version
 Windows (PowerShell):
 
 ```powershell
-irm https://github.com/Braden1996/woof/releases/download/v0.3.0/install.ps1 | iex
+irm https://github.com/Braden1996/woof/releases/download/v0.3.1/install.ps1 | iex
 $env:Path = "$env:LOCALAPPDATA\woof\bin;$env:Path"
 woof --version
 ```
@@ -67,7 +67,7 @@ Pin through [mise](https://mise.jdx.dev/) (`mise.toml`):
 
 ```toml
 [tools]
-"github:Braden1996/woof" = "0.3.0"
+"github:Braden1996/woof" = "0.3.1"
 ```
 
 Or build from source with [Rust](https://rustup.rs) (1.85+):
@@ -150,6 +150,13 @@ To verify that installed files on disk still match `woof.lock`:
 ```sh
 woof check
 ```
+
+### 4. Proxies and custom certificates
+
+HTTPS downloads trust the operating system's certificate store (Windows certificate store, macOS Keychain, or the
+system bundle on Linux) as well as the bundled Mozilla roots. `SSL_CERT_FILE` and `SSL_CERT_DIR` replace the system
+store with a PEM bundle or a directory of certificates, so a TLS-intercepting corporate or sandbox proxy works as long
+as its CA is trusted by the system or named in those variables. `HTTPS_PROXY`, `HTTP_PROXY`, and `NO_PROXY` are honoured.
 
 ---
 

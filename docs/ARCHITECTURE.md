@@ -56,7 +56,7 @@ woof/
     │       ├── hash.rs         # Streaming SHA-256, canonical tree hash, SHA256SUMS parser
     │       ├── archive.rs      # Safe zip & tar.gz extraction (zip-slip/symlink/bomb guards)
     │       ├── store.rs        # Global CAS store (blobs/ + trees/ + refs/ + prune)
-    │       ├── fetch.rs        # Bounded-parallel async HTTP/file fetcher (reqwest + rustls)
+    │       ├── fetch.rs        # Bounded-parallel async HTTP/file fetcher (reqwest + rustls, native + bundled roots)
     │       ├── resolve.rs      # Workspace + transitive dependency graph resolver
     │       ├── link.rs         # CAS -> virtual store hardlinks + Windows junction-safe linker/cleaner
     │       ├── emit.rs         # luau_packages/.woof-graph.json + safe .luaurc alias sync
