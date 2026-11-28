@@ -43,7 +43,7 @@ pub fn is_reparse_or_symlink(path: &Path) -> Result<bool> {
     let meta = fs::symlink_metadata(path).map_err(|e| WoofError::io(path, e))?;
     #[cfg(windows)]
     {
-        use std::os::windows::fs::MetadataExt;
+        use std::os::windows::fs::MetadataExt as _;
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
         Ok(meta.file_type().is_symlink() || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
     }
