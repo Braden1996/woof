@@ -22,7 +22,7 @@ struct Cli {
 }
 
 #[derive(Debug, Subcommand)]
-#[allow(clippy::doc_markdown)]
+#[expect(clippy::doc_markdown, reason = "the doc comments are clap's help text, shown as written")]
 enum Commands {
     /// Create a starter woof.toml manifest in the project directory.
     Init {
@@ -111,7 +111,6 @@ enum Commands {
 }
 
 #[derive(Debug, Args)]
-#[allow(clippy::doc_markdown)]
 struct PackArgs {
     /// Write the ZIP to this path.
     #[arg(long, value_name = "PATH", conflicts_with = "out_dir")]

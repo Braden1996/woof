@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::Write;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use directories::BaseDirs;
@@ -54,7 +54,7 @@ impl Store {
             return Ok(PathBuf::from(override_dir));
         }
         let dirs = BaseDirs::new().ok_or_else(|| {
-            WoofError::InvalidOperation("could not determine platform cache directory; set WOOF_STORE_DIR".to_string())
+            WoofError::InvalidOperation("could not determine platform cache directory; set WOOF_STORE_DIR".to_owned())
         })?;
         Ok(dirs.cache_dir().join("woof").join("store").join("v1"))
     }
@@ -175,7 +175,7 @@ impl Store {
         if let Some(expected) = expected_sha256 {
             let expected = normalize_sha256(expected)?;
             if actual != expected {
-                return Err(WoofError::HashMismatch { resource: resource.to_string(), expected, actual });
+                return Err(WoofError::HashMismatch { resource: resource.to_owned(), expected, actual });
             }
         }
         let mut temp = self.create_temp_file()?;
@@ -201,13 +201,8 @@ impl Store {
         match fs::rename(&staging_path, &dest) {
             Ok(()) => Ok((tree_sha, dest)),
             Err(err) => {
-                if dest.is_dir() {
-                    let _ = safe_remove_dir_all(&staging_path);
-                    Ok((tree_sha, dest))
-                } else {
-                    let _ = safe_remove_dir_all(&staging_path);
-                    Err(WoofError::io(&dest, err))
-                }
+                let _ = safe_remove_dir_all(&staging_path);
+                if dest.is_dir() { Ok((tree_sha, dest)) } else { Err(WoofError::io(&dest, err)) }
             }
         }
     }

@@ -1,8 +1,8 @@
-#![allow(clippy::expect_used, clippy::too_many_lines)]
+#![expect(clippy::expect_used, reason = "a test fails by panicking")]
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::Write as _;
 use std::path::Path;
 
 use flate2::Compression;
@@ -240,10 +240,10 @@ fn manifest_rejects_hostile_aliases_paths_schemes_and_duplicates() {
 
 #[test]
 fn sha256_and_checksums_parser_handle_malformed_and_adversarial_inputs() {
-    assert!(normalize_sha256("").is_err());
-    assert!(normalize_sha256(&"a".repeat(63)).is_err());
-    assert!(normalize_sha256(&"a".repeat(65)).is_err());
-    assert!(normalize_sha256(&format!("{}g", "a".repeat(63))).is_err());
+    normalize_sha256("").unwrap_err();
+    normalize_sha256(&"a".repeat(63)).unwrap_err();
+    normalize_sha256(&"a".repeat(65)).unwrap_err();
+    normalize_sha256(&format!("{}g", "a".repeat(63))).unwrap_err();
 
     let valid_hash = "0123456789abcdef".repeat(4);
     let sums = format!(
@@ -458,7 +458,7 @@ fn luaurc_sync_rejects_corrupt_json_and_prunes_removed_aliases_safely() {
 
     // Non-object `aliases` fails cleanly.
     fs::write(tmp.path().join(".luaurc"), r#"{"aliases": "nope"}"#).expect("write bad aliases");
-    assert!(sync_luaurc(tmp.path(), &cfg, &BTreeMap::new(), &[]).is_err());
+    sync_luaurc(tmp.path(), &cfg, &BTreeMap::new(), &[]).unwrap_err();
 
     // Valid `.luaurc`: user alias preserved while removed woof-managed alias is pruned.
     fs::write(
@@ -468,8 +468,8 @@ fn luaurc_sync_rejects_corrupt_json_and_prunes_removed_aliases_safely() {
     .expect("write valid luaurc");
 
     let mut next = BTreeMap::new();
-    next.insert("newpkg".to_string(), "./luau_packages/newpkg".to_string());
-    sync_luaurc(tmp.path(), &cfg, &next, &["oldpkg".to_string()]).expect("sync luaurc");
+    next.insert("newpkg".to_owned(), "./luau_packages/newpkg".to_owned());
+    sync_luaurc(tmp.path(), &cfg, &next, &["oldpkg".to_owned()]).expect("sync luaurc");
 
     let val: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(tmp.path().join(".luaurc")).expect("read luaurc"))
@@ -568,7 +568,7 @@ fn manifest_rejects_unknown_fields_scripts_and_non_loopback_http() {
         "[package]\nname = \"app\"\n[dependencies]\nlib = { url = \"http://127.0.0.1:8080/lib.zip\", sha256 = \"0000000000000000000000000000000000000000000000000000000000000000\" }\n",
     )
     .expect("write");
-    assert!(Manifest::load(&loopback).is_ok());
+    Manifest::load(&loopback).unwrap();
 }
 
 #[tokio::test]

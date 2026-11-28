@@ -99,7 +99,7 @@ pub async fn resolve_project(
     {
         return Err(WoofError::LockfileDrift(
             "resolved graph differs from woof.lock (re-run `woof lock` or `woof install` without `--frozen`)"
-                .to_string(),
+                .to_owned(),
         ));
     }
 
@@ -118,7 +118,7 @@ struct ResolverContext {
 }
 
 impl ResolverContext {
-    #[allow(clippy::too_many_lines)]
+    #[expect(clippy::too_many_lines, reason = "one edge is resolved in a single pass, read top to bottom")]
     fn resolve_edge<'a>(
         &'a mut self,
         declaring_dir: &'a Path,
@@ -127,7 +127,7 @@ impl ResolverContext {
         direct: bool,
         dev: bool,
         stack: &'a mut Vec<String>,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String>> + 'a>> {
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<String>> + 'a>> {
         Box::pin(async move {
             let manifest_path = declaring_dir.join(MANIFEST_FILENAME);
             let source = spec.source(&manifest_path, alias)?;
@@ -145,13 +145,13 @@ impl ResolverContext {
                 if let Some(existing_id) = self.direct_alias_to_id.get(alias) {
                     if existing_id != &pkg_id {
                         return Err(WoofError::DependencyConflict {
-                            alias: alias.to_string(),
+                            alias: alias.to_owned(),
                             existing: existing_id.clone(),
                             incoming: pkg_id,
                         });
                     }
                 } else {
-                    self.direct_alias_to_id.insert(alias.to_string(), pkg_id.clone());
+                    self.direct_alias_to_id.insert(alias.to_owned(), pkg_id.clone());
                 }
             }
 
@@ -330,7 +330,7 @@ impl ResolverContext {
 
             let locked = LockedPackage {
                 id: pkg_id.clone(),
-                alias: alias.to_string(),
+                alias: alias.to_owned(),
                 kind,
                 target,
                 direct,
@@ -373,7 +373,7 @@ impl ResolverContext {
                     "manifest sha256 for '{filename}' ({explicit}) differs from woof.lock ({locked})"
                 )));
             }
-            return Ok(Some(explicit.to_string()));
+            return Ok(Some(explicit.to_owned()));
         }
 
         // If lockfile already pins this artifact, trust & enforce the locked digest!
@@ -391,17 +391,17 @@ impl ResolverContext {
         if let Some(sums_url) = checksums_url {
             if !self.checksum_cache.contains_key(sums_url) {
                 let map = self.fetcher.fetch_sha256sums(sums_url).await?;
-                self.checksum_cache.insert(sums_url.to_string(), map);
+                self.checksum_cache.insert(sums_url.to_owned(), map);
             }
             let digest = self.checksum_cache.get(sums_url).and_then(|m| m.get(filename)).cloned().ok_or_else(|| {
-                WoofError::ChecksumNotFound { filename: filename.to_string(), checksums_source: sums_url.to_string() }
+                WoofError::ChecksumNotFound { filename: filename.to_owned(), checksums_source: sums_url.to_owned() }
             })?;
             return Ok(Some(digest));
         }
 
         Err(WoofError::ChecksumNotFound {
-            filename: filename.to_string(),
-            checksums_source: "manifest (`sha256` / `checksums`) and woof.lock".to_string(),
+            filename: filename.to_owned(),
+            checksums_source: "manifest (`sha256` / `checksums`) and woof.lock".to_owned(),
         })
     }
 
@@ -490,7 +490,7 @@ fn relativize_for_lock(project_root: &Path, target: &Path) -> String {
     let canonical_root = fs::canonicalize(project_root).unwrap_or_else(|_| project_root.to_path_buf());
     if let Ok(stripped) = target.strip_prefix(&canonical_root) {
         let p = to_posix_path(stripped);
-        if p.is_empty() { ".".to_string() } else { p }
+        if p.is_empty() { ".".to_owned() } else { p }
     } else {
         target.to_string_lossy().replace('\\', "/")
     }
@@ -499,7 +499,7 @@ fn relativize_for_lock(project_root: &Path, target: &Path) -> String {
 fn filename_from_url(url: &str) -> String {
     let no_query = url.split('?').next().unwrap_or(url);
     let no_frag = no_query.split('#').next().unwrap_or(no_query);
-    no_frag.rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or("artifact").to_string()
+    no_frag.rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or("artifact").to_owned()
 }
 
 fn discover_top_level_d_luau(dir: &Path) -> Vec<String> {

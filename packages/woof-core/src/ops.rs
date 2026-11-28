@@ -1,4 +1,4 @@
-use std::fmt::Write;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -81,7 +81,7 @@ pub fn init(dir: &Path, options: &InitOptions) -> Result<PathBuf> {
     }
 
     let name = options.name.clone().unwrap_or_else(|| {
-        dir.file_name().and_then(|s| s.to_str()).filter(|s| !s.is_empty()).unwrap_or("woof-project").to_string()
+        dir.file_name().and_then(|s| s.to_str()).filter(|s| !s.is_empty()).unwrap_or("woof-project").to_owned()
     });
 
     let rendered = Manifest::render_starter(&name, options.kind, options.target, options.workspace);
@@ -199,7 +199,7 @@ pub async fn check(project_root: &Path, store: &Store) -> Result<CheckReport> {
             .await?;
 
     let installed_lock_path = Lockfile::installed_lock_path(project_root);
-    let installed_bytes = fs::read(&installed_lock_path).map_err(|_| {
+    let installed_bytes = fs::read(&installed_lock_path).map_err(|_missing| {
         WoofError::IntegrityCheckFailed(vec![format!(
             "missing '{PACKAGES_DIR_NAME}/{INSTALLED_LOCK_FILENAME}' (run `woof install`)"
         )])
@@ -265,7 +265,7 @@ fn validate_package_paths(package: &LockedPackage, root: &Path) -> Result<()> {
 
     let root = fs::canonicalize(root).map_err(|err| WoofError::io(root, err))?;
     for (field, path) in paths {
-        let is_expected_type = if field == "subpath" { Path::is_dir as fn(&Path) -> bool } else { Path::is_file };
+        let is_expected_type: fn(&Path) -> bool = if field == "subpath" { Path::is_dir } else { Path::is_file };
         let exists_inside_root = |candidate: &Path| {
             fs::canonicalize(candidate).is_ok_and(|target| target.starts_with(&root) && is_expected_type(&target))
         };

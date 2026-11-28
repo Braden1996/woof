@@ -65,7 +65,7 @@ pub struct LockedPackage {
 impl LockedPackage {
     /// Returns `true` when this package materializes nested transitive dependencies inside a
     /// slot wrapper (`<slot>/pkg/`) so `<slot>/.luaurc` sits cleanly above the untouched CAS tree.
-    pub fn uses_nested_wrapper(&self) -> bool {
+    pub const fn uses_nested_wrapper(&self) -> bool {
         !matches!(self.source, LockedSource::Path { .. }) && !self.dependencies.is_empty()
     }
 
@@ -134,7 +134,7 @@ pub enum LockedSource {
 }
 
 impl LockedSource {
-    pub(crate) fn strip_prefix(&self) -> Option<bool> {
+    pub(crate) const fn strip_prefix(&self) -> Option<bool> {
         match self {
             Self::Github { strip_prefix, .. } | Self::Url { strip_prefix, .. } => Some(*strip_prefix),
             Self::Path { .. } => None,

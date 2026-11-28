@@ -215,10 +215,10 @@ pub enum DependencySource {
 }
 
 fn default_version() -> String {
-    "0.1.0".to_string()
+    "0.1.0".to_owned()
 }
 
-fn default_true() -> bool {
+const fn default_true() -> bool {
     true
 }
 
@@ -237,7 +237,7 @@ impl Manifest {
         if self.package.is_none() && self.workspace.is_none() {
             return Err(WoofError::ManifestInvalid {
                 path: path.to_path_buf(),
-                message: "manifest must contain at least a [package] or [workspace] section".to_string(),
+                message: "manifest must contain at least a [package] or [workspace] section".to_owned(),
             });
         }
 
@@ -245,7 +245,7 @@ impl Manifest {
             if pkg.name.trim().is_empty() {
                 return Err(WoofError::ManifestInvalid {
                     path: path.to_path_buf(),
-                    message: "[package].name cannot be empty".to_string(),
+                    message: "[package].name cannot be empty".to_owned(),
                 });
             }
             if let Some(entry) = &pkg.entry {
@@ -340,7 +340,7 @@ impl DependencySpec {
 
     /// Extract the normalized dependency source.
     pub fn source(&self, manifest_path: &Path, alias: &str) -> Result<DependencySource> {
-        let mut count = 0u8;
+        let mut count = 0_u8;
         if self.github.is_some() {
             count += 1;
         }
@@ -366,7 +366,7 @@ impl DependencySpec {
             let trimmed = url.trim();
             validate_remote_url(manifest_path, alias, "url", trimmed)?;
             let sha256 = self.sha256.as_deref().filter(|s| !s.trim().is_empty()).map(normalize_sha256).transpose()?;
-            return Ok(DependencySource::Url { url: trimmed.to_string(), sha256, checksums: self.checksums.clone() });
+            return Ok(DependencySource::Url { url: trimmed.to_owned(), sha256, checksums: self.checksums.clone() });
         }
 
         if let Some(path) = &self.path {
@@ -390,9 +390,9 @@ impl DependencySpec {
         })?;
 
         let base_url =
-            self.github_base_url.as_deref().unwrap_or("https://github.com").trim().trim_end_matches('/').to_string();
+            self.github_base_url.as_deref().unwrap_or("https://github.com").trim().trim_end_matches('/').to_owned();
         validate_remote_url(manifest_path, alias, "github_base_url", &base_url)?;
-        let checksums = self.checksums.clone().unwrap_or_else(|| "SHA256SUMS".to_string());
+        let checksums = self.checksums.clone().unwrap_or_else(|| "SHA256SUMS".to_owned());
 
         if let Some(asset) = &self.asset {
             if !self.assets.is_empty() {
@@ -404,8 +404,8 @@ impl DependencySpec {
             validate_asset_filename(manifest_path, alias, asset)?;
             let sha256 = self.sha256.as_deref().filter(|s| !s.trim().is_empty()).map(normalize_sha256).transpose()?;
             return Ok(DependencySource::GithubSingleAsset {
-                repo: repo.to_string(),
-                tag: tag.to_string(),
+                repo: repo.to_owned(),
+                tag: tag.to_owned(),
                 asset: asset.clone(),
                 sha256,
                 checksums,
@@ -429,8 +429,8 @@ impl DependencySpec {
                 normalized_assets.insert(name.clone(), digest);
             }
             return Ok(DependencySource::GithubMultiAsset {
-                repo: repo.to_string(),
-                tag: tag.to_string(),
+                repo: repo.to_owned(),
+                tag: tag.to_owned(),
                 assets: normalized_assets,
                 checksums,
                 base_url,

@@ -63,8 +63,8 @@ pub fn build_graph(manifest: &Manifest, materialized: &[MaterializedPackage]) ->
             GraphRoot { name: pkg.name.clone(), version: pkg.version.clone(), kind: pkg.kind, target: pkg.target }
         }
         None => GraphRoot {
-            name: "workspace".to_string(),
-            version: "0.0.0".to_string(),
+            name: "workspace".to_owned(),
+            version: "0.0.0".to_owned(),
             kind: PackageKind::Library,
             target: TargetRuntime::Luau,
         },
@@ -169,7 +169,7 @@ pub fn sync_luaurc(
         return Ok(None);
     }
 
-    let aliases_val = root_obj.entry("aliases".to_string()).or_insert_with(|| Value::Object(Map::new()));
+    let aliases_val = root_obj.entry("aliases".to_owned()).or_insert_with(|| Value::Object(Map::new()));
     let aliases_map = aliases_val.as_object_mut().ok_or_else(|| {
         WoofError::InvalidOperation(format!("'{}' has a non-object `aliases` field", luaurc_path.display()))
     })?;
@@ -235,11 +235,11 @@ fn read_luaurc_object(path: &Path) -> Result<Map<String, Value>> {
     let raw = fs::read_to_string(path).map_err(|e| WoofError::io(path, e))?;
     let val: Value =
         serde_json::from_str(&raw).map_err(|source| WoofError::Json { path: path.to_path_buf(), source })?;
-    match val {
-        Value::Object(map) => Ok(map),
-        _ => Err(WoofError::InvalidOperation(format!(
+    let Value::Object(map) = val else {
+        return Err(WoofError::InvalidOperation(format!(
             "'{}' must contain a JSON object at the top level",
             path.display()
-        ))),
-    }
+        )));
+    };
+    Ok(map)
 }
