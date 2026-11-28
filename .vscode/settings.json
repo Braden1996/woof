@@ -5,12 +5,7 @@
       "url": "./.sergeant/schema.json"
     },
     {
-      "fileMatch": [
-        "/**/sergeant.jsonc",
-        "/**/sergeant.json",
-        "!/sergeant.jsonc",
-        "!/sergeant.json"
-      ],
+      "fileMatch": ["/**/sergeant.jsonc", "/**/sergeant.json", "!/sergeant.jsonc", "!/sergeant.json"],
       "url": "./.sergeant/schema.unit.json"
     },
     {

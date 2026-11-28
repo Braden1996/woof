@@ -45,7 +45,32 @@ If you write [Luau](https://luau.org/) outside of Roblox Studio—for example [L
 
 ## Install
 
-Build from source with [Rust](https://rustup.rs) (1.85+):
+Prebuilt binaries are published on [GitHub Releases](https://github.com/Braden1996/woof/releases) for Linux (`x86_64`, `aarch64`), macOS (`arm64`, `x86_64`), and Windows (`x86_64`), each verified by SHA-256.
+
+Linux and macOS:
+
+```sh
+curl -fsSL https://github.com/Braden1996/woof/releases/download/v0.3.0/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+woof --version
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://github.com/Braden1996/woof/releases/download/v0.3.0/install.ps1 | iex
+$env:Path = "$env:LOCALAPPDATA\woof\bin;$env:Path"
+woof --version
+```
+
+Pin through [mise](https://mise.jdx.dev/) (`mise.toml`):
+
+```toml
+[tools]
+"github:Braden1996/woof" = "0.3.0"
+```
+
+Or build from source with [Rust](https://rustup.rs) (1.85+):
 
 ```sh
 git clone https://github.com/Braden1996/woof
@@ -130,18 +155,19 @@ woof check
 
 ## Commands
 
-| Command            | What it does                                                                                                                                                                                                  |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `woof init`        | Creates a starter `woof.toml` (`--name`, `--kind`, `--target`, `--workspace`, `--force`).                                                                                                                     |
+| Command            | What it does                                                                                                                                                                                                          |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `woof init`        | Creates a starter `woof.toml` (`--name`, `--kind`, `--target`, `--workspace`, `--force`).                                                                                                                             |
 | `woof install`     | Resolves dependencies, verifies SHA-256, populates `luau_packages/`, stamps `luau_packages/.woof.lock`, and updates `.luaurc`. Supports `--frozen`, `--offline`, `--dry-run`, and `--link-mode auto\|hardlink\|copy`. |
-| `woof lock`        | Resolves and updates `woof.lock` without changing `luau_packages/`. Supports `--offline`.                                                                                                                     |
-| `woof check`       | Verifies `woof.lock` matches `woof.toml`, checks CAS blobs, and re-hashes every materialized tree under `luau_packages/`.                                                                                     |
-| `woof lint`        | Audits root and workspace member `woof.toml` files for version drift, alias conflicts, missing entry/definition paths, and unpinned hashes (`--json` supported).                                              |
-| `woof sync`        | Aligns mismatched GitHub release tags across workspace member `woof.toml` files while preserving comments (`--check` for CI).                                                                                 |
-| `woof clean`       | Removes `luau_packages/` (safely detaching junctions/symlinks) and removes `woof`-managed aliases from `.luaurc`.                                                                                             |
-| `woof store prune` | Deletes unreferenced blobs and extracted trees from the global cache.                                                                                                                                         |
-| `woof store path`  | Prints the active global cache path.                                                                                                                                                                          |
-| `woof nuke`        | Runs `woof clean`; pass `--store` to also delete the entire global cache.                                                                                                                                     |
+| `woof lock`        | Resolves and updates `woof.lock` without changing `luau_packages/`. Supports `--offline`.                                                                                                                             |
+| `woof check`       | Verifies `woof.lock` matches `woof.toml`, checks CAS blobs, and re-hashes every materialized tree under `luau_packages/`.                                                                                             |
+| `woof lint`        | Audits root and workspace member `woof.toml` files for version drift, alias conflicts, missing entry/definition paths, and unpinned hashes (`--json` supported).                                                      |
+| `woof sync`        | Aligns mismatched GitHub release tags across workspace member `woof.toml` files while preserving comments (`--check` for CI).                                                                                         |
+| `woof pack`        | Writes a deterministic `<name>-<version>.zip` release archive (`--out-dir`, `--include`, `--extra-artifact`, `--sha256sums`) with normalized `src/` layout and test stripping by default.                             |
+| `woof clean`       | Removes `luau_packages/` (safely detaching junctions/symlinks) and removes `woof`-managed aliases from `.luaurc`.                                                                                                     |
+| `woof store prune` | Deletes unreferenced blobs and extracted trees from the global cache.                                                                                                                                                 |
+| `woof store path`  | Prints the active global cache path.                                                                                                                                                                                  |
+| `woof nuke`        | Runs `woof clean`; pass `--store` to also delete the entire global cache.                                                                                                                                             |
 
 Global flags accepted by every subcommand:
 
@@ -231,20 +257,20 @@ Run it locally:
 cargo bench -p woof-core --bench core_bench
 ```
 
-Baseline medians on Windows 11 (NTFS, Rust 1.100, release profile):
+Baseline medians for `woof v0.3.0` on Windows 11 (NTFS, AMD Ryzen 9 9950X3D, release profile, measured 2026-11-28):
 
 | Benchmark                             |   Median | Notes                                             |
 | ------------------------------------- | -------: | ------------------------------------------------- |
-| `hash_directory_tree/10`              |   408 µs | 10 Luau files, canonical tree SHA-256             |
-| `hash_directory_tree/100`             |  3.16 ms | 100 Luau files                                    |
-| `hash_directory_tree/300`             | 10.18 ms | 300 Luau files                                    |
-| `sha256_file_1mb`                     |   513 µs | Streaming 64 KiB buffer (~1.95 GB/s)              |
-| `parse_sha256sums_50`                 |  11.6 µs | 50-line `SHA256SUMS` file                         |
-| `extract_zip_safe_50_files`           |  32.4 ms | Pre-pass security validation + bounded extraction |
-| `materialize_tree_100_files/hardlink` |  56.0 ms | Zero extra disk bytes on NTFS                     |
-| `materialize_tree_100_files/copy`     | 104.0 ms | Full physical copy baseline (~1.86× slower)       |
-| `lockfile_serialize_50_pkgs`          |   656 µs | Canonical sorted TOML output                      |
-| `lockfile_parse_50_pkgs`              |   555 µs | Parse + canonicalize 50 locked packages           |
+| `hash_directory_tree/10`              |   519 µs | 10 Luau files, canonical tree SHA-256             |
+| `hash_directory_tree/100`             |  3.99 ms | 100 Luau files                                    |
+| `hash_directory_tree/300`             | 11.68 ms | 300 Luau files                                    |
+| `sha256_file_1mb`                     |   491 µs | Streaming 64 KiB buffer (~2.04 GB/s)              |
+| `parse_sha256sums_50`                 |  9.42 µs | 50-line `SHA256SUMS` file                         |
+| `extract_zip_safe_50_files`           |  30.9 ms | Pre-pass security validation + bounded extraction |
+| `materialize_tree_100_files/hardlink` |  55.1 ms | Zero extra disk bytes on NTFS                     |
+| `materialize_tree_100_files/copy`     |  89.2 ms | Full physical copy baseline (~1.62× slower)       |
+| `lockfile_serialize_50_pkgs`          |   605 µs | Canonical sorted TOML output                      |
+| `lockfile_parse_50_pkgs`              |   586 µs | Parse + canonicalize 50 locked packages           |
 
 ---
 
