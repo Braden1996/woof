@@ -117,7 +117,7 @@ struct PackArgs {
     #[arg(long, value_name = "PATH", conflicts_with = "out_dir")]
     out: Option<PathBuf>,
 
-    /// Directory for <name>-<version>.zip (defaults to the current directory).
+    /// Directory for `<name>-<version>.zip` (defaults to the current directory).
     #[arg(long, value_name = "DIR")]
     out_dir: Option<PathBuf>,
 
