@@ -105,8 +105,7 @@ impl LockedPackage {
 
     /// Returns `true` if this package should be exposed as a direct require alias in root `.luaurc`.
     pub fn exposes_root_alias(&self) -> bool {
-        self.direct
-            && (self.kind != PackageKind::Types || self.entry.is_some() || self.subpath.is_some())
+        self.direct && (self.kind != PackageKind::Types || self.entry.is_some() || self.subpath.is_some())
     }
 }
 
@@ -166,10 +165,8 @@ impl Lockfile {
             return Err(WoofError::LockfileMissing(path.to_path_buf()));
         }
         let raw = fs::read_to_string(path).map_err(|e| WoofError::io(path, e))?;
-        let mut lock: Self = toml::from_str(&raw).map_err(|source| WoofError::LockfileParse {
-            path: path.to_path_buf(),
-            source: Box::new(source),
-        })?;
+        let mut lock: Self = toml::from_str(&raw)
+            .map_err(|source| WoofError::LockfileParse { path: path.to_path_buf(), source: Box::new(source) })?;
         if lock.version != LOCKFILE_VERSION {
             return Err(WoofError::LockfileDrift(format!(
                 "unsupported lockfile version {} (expected {LOCKFILE_VERSION})",

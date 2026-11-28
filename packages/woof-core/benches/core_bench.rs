@@ -80,8 +80,7 @@ fn bench_extract_zip(c: &mut Criterion) {
         b.iter_batched(
             || tempfile::tempdir().expect("dest tempdir"),
             |dest| {
-                extract_zip_safe(black_box(&zip_path), dest.path(), &limits, false)
-                    .expect("extract");
+                extract_zip_safe(black_box(&zip_path), dest.path(), &limits, false).expect("extract");
             },
             BatchSize::SmallInput,
         );
@@ -126,9 +125,7 @@ fn bench_lockfile_roundtrip(c: &mut Criterion) {
             },
             artifacts: vec![LockedArtifact {
                 filename: format!("pkg-{i:02}.zip"),
-                url: format!(
-                    "https://github.com/org/pkg-{i:02}/releases/download/v1.0.0/pkg-{i:02}.zip"
-                ),
+                url: format!("https://github.com/org/pkg-{i:02}/releases/download/v1.0.0/pkg-{i:02}.zip"),
                 sha256: "0123456789abcdef".repeat(4),
             }],
             tree_sha256: "fedcba9876543210".repeat(4),

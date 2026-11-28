@@ -59,11 +59,7 @@ impl Fetcher {
     }
 
     /// Fetch a single blob with streaming SHA-256 verification and atomic CAS commit.
-    pub async fn fetch_blob(
-        &self,
-        url: &str,
-        expected_sha256: Option<&str>,
-    ) -> Result<(String, PathBuf, bool)> {
+    pub async fn fetch_blob(&self, url: &str, expected_sha256: Option<&str>) -> Result<(String, PathBuf, bool)> {
         let expected = expected_sha256.map(normalize_sha256).transpose()?;
 
         // 1. Fast path: verified hit in the global CAS store (works online & offline).
@@ -94,8 +90,7 @@ impl Fetcher {
         if url.starts_with("http://") && !crate::manifest::is_loopback_http(url) {
             return Err(WoofError::Http {
                 url: url.to_string(),
-                message: "refused insecure plaintext `http://` download (use `https://`)"
-                    .to_string(),
+                message: "refused insecure plaintext `http://` download (use `https://`)".to_string(),
             });
         }
 
@@ -103,8 +98,7 @@ impl Fetcher {
         if url.starts_with("http://") && !crate::manifest::is_loopback_http(url) {
             return Err(WoofError::Http {
                 url: url.to_string(),
-                message: "refused insecure plaintext `http://` checksums fetch (use `https://`)"
-                    .to_string(),
+                message: "refused insecure plaintext `http://` checksums fetch (use `https://`)".to_string(),
             });
         }
 
@@ -132,8 +126,7 @@ impl Fetcher {
         let mut stream = response.bytes_stream();
 
         while let Some(chunk_res) = stream.next().await {
-            let chunk = chunk_res
-                .map_err(|e| WoofError::Http { url: url.to_string(), message: e.to_string() })?;
+            let chunk = chunk_res.map_err(|e| WoofError::Http { url: url.to_string(), message: e.to_string() })?;
             hasher.update(&chunk);
             temp.write_all(&chunk).map_err(|e| WoofError::io(temp.path(), e))?;
         }
@@ -145,11 +138,7 @@ impl Fetcher {
         {
             // Dropping `temp` removes the unverified file automatically (fail-closed).
             drop(temp);
-            return Err(WoofError::HashMismatch {
-                resource: url.to_string(),
-                expected: expected_hash.clone(),
-                actual,
-            });
+            return Err(WoofError::HashMismatch { resource: url.to_string(), expected: expected_hash.clone(), actual });
         }
 
         let dest = self.store.commit_blob_from_temp(temp, &actual)?;
@@ -165,26 +154,24 @@ impl Fetcher {
         let concurrency = max_concurrency.max(1);
         let this = Arc::new(self.clone());
 
-        let mut results: Vec<FetchedBlob> =
-            futures::stream::iter(requests.into_iter().map(|req| {
-                let fetcher = Arc::clone(&this);
-                async move {
-                    let (sha256, path, from_cache) =
-                        fetcher.fetch_blob(&req.url, req.expected_sha256.as_deref()).await?;
-                    Ok::<FetchedBlob, WoofError>(FetchedBlob {
-                        filename: req.filename,
-                        url: req.url,
-                        sha256,
-                        path,
-                        from_cache,
-                    })
-                }
-            }))
-            .buffer_unordered(concurrency)
-            .collect::<Vec<_>>()
-            .await
-            .into_iter()
-            .collect::<Result<Vec<_>>>()?;
+        let mut results: Vec<FetchedBlob> = futures::stream::iter(requests.into_iter().map(|req| {
+            let fetcher = Arc::clone(&this);
+            async move {
+                let (sha256, path, from_cache) = fetcher.fetch_blob(&req.url, req.expected_sha256.as_deref()).await?;
+                Ok::<FetchedBlob, WoofError>(FetchedBlob {
+                    filename: req.filename,
+                    url: req.url,
+                    sha256,
+                    path,
+                    from_cache,
+                })
+            }
+        }))
+        .buffer_unordered(concurrency)
+        .collect::<Vec<_>>()
+        .await
+        .into_iter()
+        .collect::<Result<Vec<_>>>()?;
 
         results.sort_by(|a, b| a.filename.cmp(&b.filename));
         Ok(results)
@@ -193,16 +180,14 @@ impl Fetcher {
     /// Fetch and parse a remote `SHA256SUMS` file.
     pub async fn fetch_sha256sums(&self, url: &str) -> Result<BTreeMap<String, String>> {
         if let Some(local_path) = parse_file_url(url) {
-            let text =
-                std::fs::read_to_string(&local_path).map_err(|e| WoofError::io(&local_path, e))?;
+            let text = std::fs::read_to_string(&local_path).map_err(|e| WoofError::io(&local_path, e))?;
             return Ok(parse_sha256sums(&text));
         }
 
         if url.starts_with("http://") && !crate::manifest::is_loopback_http(url) {
             return Err(WoofError::Http {
                 url: url.to_string(),
-                message: "refused insecure plaintext `http://` checksums fetch (use `https://`)"
-                    .to_string(),
+                message: "refused insecure plaintext `http://` checksums fetch (use `https://`)".to_string(),
             });
         }
 
@@ -224,10 +209,8 @@ impl Fetcher {
             });
         }
 
-        let text = response
-            .text()
-            .await
-            .map_err(|e| WoofError::Http { url: url.to_string(), message: e.to_string() })?;
+        let text =
+            response.text().await.map_err(|e| WoofError::Http { url: url.to_string(), message: e.to_string() })?;
         Ok(parse_sha256sums(&text))
     }
 }

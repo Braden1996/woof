@@ -21,11 +21,7 @@ pub struct ExtractLimits {
 
 impl Default for ExtractLimits {
     fn default() -> Self {
-        Self {
-            max_total_bytes: 256 * 1024 * 1024,
-            max_file_bytes: 64 * 1024 * 1024,
-            max_files: 20_000,
-        }
+        Self { max_total_bytes: 256 * 1024 * 1024, max_file_bytes: 64 * 1024 * 1024, max_files: 20_000 }
     }
 }
 
@@ -165,19 +161,13 @@ pub fn extract_zip_safe(
 ) -> Result<()> {
     let archive_name = archive_path.display().to_string();
     let file = File::open(archive_path).map_err(|e| WoofError::io(archive_path, e))?;
-    let mut archive = ZipArchive::new(file).map_err(|e| WoofError::ArchiveExtract {
-        archive: archive_name.clone(),
-        message: e.to_string(),
-    })?;
+    let mut archive = ZipArchive::new(file)
+        .map_err(|e| WoofError::ArchiveExtract { archive: archive_name.clone(), message: e.to_string() })?;
 
     if archive.len() > limits.max_files {
         return Err(WoofError::ArchiveSecurity {
             archive: archive_name,
-            reason: format!(
-                "archive contains {} entries, exceeding limit of {}",
-                archive.len(),
-                limits.max_files
-            ),
+            reason: format!("archive contains {} entries, exceeding limit of {}", archive.len(), limits.max_files),
         });
     }
 
@@ -192,16 +182,12 @@ pub fn extract_zip_safe(
     let mut validated_paths = Vec::with_capacity(archive.len());
     let mut seen_files_lower = std::collections::BTreeSet::new();
     for i in 0..archive.len() {
-        let entry = archive.by_index(i).map_err(|e| WoofError::ArchiveExtract {
-            archive: archive_name.clone(),
-            message: e.to_string(),
-        })?;
+        let entry = archive
+            .by_index(i)
+            .map_err(|e| WoofError::ArchiveExtract { archive: archive_name.clone(), message: e.to_string() })?;
         let raw_name = entry
             .name()
-            .map_err(|e| WoofError::ArchiveExtract {
-                archive: archive_name.clone(),
-                message: e.to_string(),
-            })?
+            .map_err(|e| WoofError::ArchiveExtract { archive: archive_name.clone(), message: e.to_string() })?
             .into_owned();
         if entry.is_symlink() {
             return Err(WoofError::ArchiveSecurity {
@@ -230,9 +216,7 @@ pub fn extract_zip_safe(
             if !seen_files_lower.insert(folded) {
                 return Err(WoofError::ArchiveSecurity {
                     archive: archive_name,
-                    reason: format!(
-                        "duplicate or case-colliding file entry rejected: '{raw_name}'"
-                    ),
+                    reason: format!("duplicate or case-colliding file entry rejected: '{raw_name}'"),
                 });
             }
         }
@@ -243,10 +227,9 @@ pub fn extract_zip_safe(
 
     let mut total_bytes = 0u64;
     for (i, rel) in validated_paths.into_iter().enumerate() {
-        let mut entry = archive.by_index(i).map_err(|e| WoofError::ArchiveExtract {
-            archive: archive_name.clone(),
-            message: e.to_string(),
-        })?;
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|e| WoofError::ArchiveExtract { archive: archive_name.clone(), message: e.to_string() })?;
 
         let rel = strip_common_prefix(&rel, common_prefix.as_deref());
         if rel.as_os_str().is_empty() {
@@ -281,8 +264,7 @@ pub fn extract_tar_gz_safe(
     let archive_name = archive_path.display().to_string();
 
     // If strip_prefix is requested, perform a quick validation & prefix scan first.
-    let common_prefix =
-        if strip_prefix { scan_tar_gz_common_prefix(archive_path, &archive_name)? } else { None };
+    let common_prefix = if strip_prefix { scan_tar_gz_common_prefix(archive_path, &archive_name)? } else { None };
 
     let file = File::open(archive_path).map_err(|e| WoofError::io(archive_path, e))?;
     let mut archive = TarArchive::new(GzDecoder::new(file));
@@ -291,10 +273,10 @@ pub fn extract_tar_gz_safe(
     let mut total_bytes = 0u64;
     let mut seen_files_lower = std::collections::BTreeSet::new();
 
-    for entry_res in archive.entries().map_err(|e| WoofError::ArchiveExtract {
-        archive: archive_name.clone(),
-        message: e.to_string(),
-    })? {
+    for entry_res in archive
+        .entries()
+        .map_err(|e| WoofError::ArchiveExtract { archive: archive_name.clone(), message: e.to_string() })?
+    {
         file_count += 1;
         if file_count > limits.max_files {
             return Err(WoofError::ArchiveSecurity {
@@ -303,18 +285,13 @@ pub fn extract_tar_gz_safe(
             });
         }
 
-        let mut entry = entry_res.map_err(|e| WoofError::ArchiveExtract {
-            archive: archive_name.clone(),
-            message: e.to_string(),
-        })?;
+        let mut entry = entry_res
+            .map_err(|e| WoofError::ArchiveExtract { archive: archive_name.clone(), message: e.to_string() })?;
 
         let entry_type = entry.header().entry_type();
         let raw_path = entry
             .path()
-            .map_err(|e| WoofError::ArchiveExtract {
-                archive: archive_name.clone(),
-                message: e.to_string(),
-            })?
+            .map_err(|e| WoofError::ArchiveExtract { archive: archive_name.clone(), message: e.to_string() })?
             .to_string_lossy()
             .into_owned();
 
@@ -326,10 +303,7 @@ pub fn extract_tar_gz_safe(
                     reason: format!("symlink/hardlink entry rejected: '{raw_path}'"),
                 });
             }
-            EntryType::XGlobalHeader
-            | EntryType::XHeader
-            | EntryType::GNULongName
-            | EntryType::GNULongLink => {
+            EntryType::XGlobalHeader | EntryType::XHeader | EntryType::GNULongName | EntryType::GNULongLink => {
                 continue;
             }
             other => {
@@ -375,20 +349,15 @@ fn scan_tar_gz_common_prefix(archive_path: &Path, archive_name: &str) -> Result<
     let scan_file = File::open(archive_path).map_err(|e| WoofError::io(archive_path, e))?;
     let mut scan_archive = TarArchive::new(GzDecoder::new(scan_file));
     let mut paths = Vec::new();
-    for entry_res in scan_archive.entries().map_err(|e| WoofError::ArchiveExtract {
-        archive: archive_name.to_string(),
-        message: e.to_string(),
-    })? {
-        let entry = entry_res.map_err(|e| WoofError::ArchiveExtract {
-            archive: archive_name.to_string(),
-            message: e.to_string(),
-        })?;
+    for entry_res in scan_archive
+        .entries()
+        .map_err(|e| WoofError::ArchiveExtract { archive: archive_name.to_string(), message: e.to_string() })?
+    {
+        let entry = entry_res
+            .map_err(|e| WoofError::ArchiveExtract { archive: archive_name.to_string(), message: e.to_string() })?;
         let raw = entry
             .path()
-            .map_err(|e| WoofError::ArchiveExtract {
-                archive: archive_name.to_string(),
-                message: e.to_string(),
-            })?
+            .map_err(|e| WoofError::ArchiveExtract { archive: archive_name.to_string(), message: e.to_string() })?
             .to_string_lossy()
             .into_owned();
         paths.push(validate_archive_member_path(&raw, archive_name)?);
@@ -493,10 +462,7 @@ mod tests {
             "c:evil.luau",
             "good\0evil.luau",
         ] {
-            assert!(
-                validate_archive_member_path(bad, "test.zip").is_err(),
-                "expected rejection for '{bad}'"
-            );
+            assert!(validate_archive_member_path(bad, "test.zip").is_err(), "expected rejection for '{bad}'");
         }
         assert_eq!(
             validate_archive_member_path("./src/init.luau", "test.zip").ok(),
@@ -516,8 +482,8 @@ mod tests {
             writer.finish().expect("finish");
         }
         let dest = tmp.path().join("out");
-        let err = extract_zip_safe(&zip_path, &dest, &ExtractLimits::default(), false)
-            .expect_err("must reject zip-slip");
+        let err =
+            extract_zip_safe(&zip_path, &dest, &ExtractLimits::default(), false).expect_err("must reject zip-slip");
         assert!(matches!(err, WoofError::ArchiveSecurity { .. }));
         assert!(!tmp.path().join("escape.luau").exists());
     }
@@ -529,14 +495,12 @@ mod tests {
         {
             let f = File::create(&zip_path).expect("create zip");
             let mut writer = zip::ZipWriter::new(f);
-            writer
-                .add_symlink("link.luau", "/etc/passwd", SimpleFileOptions::default())
-                .expect("add symlink");
+            writer.add_symlink("link.luau", "/etc/passwd", SimpleFileOptions::default()).expect("add symlink");
             writer.finish().expect("finish");
         }
         let dest = tmp.path().join("out");
-        let err = extract_zip_safe(&zip_path, &dest, &ExtractLimits::default(), false)
-            .expect_err("must reject symlink");
+        let err =
+            extract_zip_safe(&zip_path, &dest, &ExtractLimits::default(), false).expect_err("must reject symlink");
         assert!(matches!(err, WoofError::ArchiveSecurity { .. }));
     }
 
@@ -553,8 +517,7 @@ mod tests {
         }
         let dest = tmp.path().join("out");
         let limits = ExtractLimits { max_total_bytes: 1024, max_file_bytes: 1024, max_files: 10 };
-        let err = extract_zip_safe(&zip_path, &dest, &limits, false)
-            .expect_err("must reject oversized entry");
+        let err = extract_zip_safe(&zip_path, &dest, &limits, false).expect_err("must reject oversized entry");
         assert!(matches!(err, WoofError::ArchiveSecurity { .. }));
     }
 
@@ -570,9 +533,7 @@ mod tests {
             header.set_entry_type(EntryType::Symlink);
             header.set_size(0);
             header.set_cksum();
-            builder
-                .append_link(&mut header, "evil-link.luau", "/etc/passwd")
-                .expect("append symlink");
+            builder.append_link(&mut header, "evil-link.luau", "/etc/passwd").expect("append symlink");
             builder.finish().expect("finish tar");
         }
         let dest = tmp.path().join("out");

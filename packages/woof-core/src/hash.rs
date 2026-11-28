@@ -61,9 +61,7 @@ pub fn hash_directory_tree(root: &Path) -> Result<String> {
             continue;
         }
 
-        let rel = path
-            .strip_prefix(root)
-            .map_err(|e| WoofError::io(path, std::io::Error::other(e.to_string())))?;
+        let rel = path.strip_prefix(root).map_err(|e| WoofError::io(path, std::io::Error::other(e.to_string())))?;
 
         if should_ignore_rel_path(rel) {
             continue;
@@ -75,9 +73,7 @@ pub fn hash_directory_tree(root: &Path) -> Result<String> {
         }
         if file_type.is_file() {
             let rel_posix = to_posix_path(rel);
-            let meta = entry
-                .metadata()
-                .map_err(|e| WoofError::io(path, std::io::Error::other(e.to_string())))?;
+            let meta = entry.metadata().map_err(|e| WoofError::io(path, std::io::Error::other(e.to_string())))?;
             let digest = sha256_file(path)?;
             entries.push((rel_posix, meta.len(), digest));
         }
@@ -164,9 +160,6 @@ mod tests {
     #[test]
     fn rejects_invalid_sha256() {
         assert!(normalize_sha256("not-a-hash").is_err());
-        assert!(
-            normalize_sha256("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz")
-                .is_err()
-        );
+        assert!(normalize_sha256("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz").is_err());
     }
 }

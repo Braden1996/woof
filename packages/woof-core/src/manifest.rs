@@ -226,10 +226,8 @@ impl Manifest {
     /// Load and validate a `woof.toml` manifest from disk.
     pub fn load(path: &Path) -> Result<Self> {
         let raw = std::fs::read_to_string(path).map_err(|e| WoofError::io(path, e))?;
-        let manifest: Self = toml::from_str(&raw).map_err(|source| WoofError::ManifestParse {
-            path: path.to_path_buf(),
-            source: Box::new(source),
-        })?;
+        let manifest: Self = toml::from_str(&raw)
+            .map_err(|source| WoofError::ManifestParse { path: path.to_path_buf(), source: Box::new(source) })?;
         manifest.validate(path)?;
         Ok(manifest)
     }
@@ -239,8 +237,7 @@ impl Manifest {
         if self.package.is_none() && self.workspace.is_none() {
             return Err(WoofError::ManifestInvalid {
                 path: path.to_path_buf(),
-                message: "manifest must contain at least a [package] or [workspace] section"
-                    .to_string(),
+                message: "manifest must contain at least a [package] or [workspace] section".to_string(),
             });
         }
 
@@ -292,8 +289,7 @@ impl Manifest {
                 message: format!("invalid workspace member glob '{pattern}': {e}"),
             })?;
             for entry in entries {
-                let member_dir = entry
-                    .map_err(|e| WoofError::io(root_dir, std::io::Error::other(e.to_string())))?;
+                let member_dir = entry.map_err(|e| WoofError::io(root_dir, std::io::Error::other(e.to_string())))?;
                 if member_dir.is_dir() && member_dir.join(MANIFEST_FILENAME).is_file() {
                     dirs.push(member_dir);
                 }
@@ -305,12 +301,7 @@ impl Manifest {
     }
 
     /// Render a clean starter `woof.toml`.
-    pub fn render_starter(
-        name: &str,
-        kind: PackageKind,
-        target: TargetRuntime,
-        workspace: bool,
-    ) -> String {
+    pub fn render_starter(name: &str, kind: PackageKind, target: TargetRuntime, workspace: bool) -> String {
         let mut out = String::new();
         out.push_str("[package]\n");
         let _ = writeln!(out, "name = \"{name}\"");
@@ -336,25 +327,13 @@ impl DependencySpec {
     pub fn validate(&self, manifest_path: &Path, alias: &str) -> Result<()> {
         let _ = self.source(manifest_path, alias)?;
         if let Some(subpath) = &self.subpath {
-            validate_manifest_relpath(
-                manifest_path,
-                &format!("dependencies.{alias}.subpath"),
-                subpath,
-            )?;
+            validate_manifest_relpath(manifest_path, &format!("dependencies.{alias}.subpath"), subpath)?;
         }
         if let Some(entry) = &self.entry {
-            validate_manifest_relpath(
-                manifest_path,
-                &format!("dependencies.{alias}.entry"),
-                entry,
-            )?;
+            validate_manifest_relpath(manifest_path, &format!("dependencies.{alias}.entry"), entry)?;
         }
         for def in &self.definitions {
-            validate_manifest_relpath(
-                manifest_path,
-                &format!("dependencies.{alias}.definitions"),
-                def,
-            )?;
+            validate_manifest_relpath(manifest_path, &format!("dependencies.{alias}.definitions"), def)?;
         }
         Ok(())
     }
@@ -375,9 +354,7 @@ impl DependencySpec {
         if count != 1 {
             return Err(WoofError::ManifestInvalid {
                 path: manifest_path.to_path_buf(),
-                message: format!(
-                    "dependency '{alias}' must specify exactly one of `github`, `url`, or `path`"
-                ),
+                message: format!("dependency '{alias}' must specify exactly one of `github`, `url`, or `path`"),
             });
         }
 
@@ -388,17 +365,8 @@ impl DependencySpec {
         if let Some(url) = &self.url {
             let trimmed = url.trim();
             validate_remote_url(manifest_path, alias, "url", trimmed)?;
-            let sha256 = self
-                .sha256
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .map(normalize_sha256)
-                .transpose()?;
-            return Ok(DependencySource::Url {
-                url: trimmed.to_string(),
-                sha256,
-                checksums: self.checksums.clone(),
-            });
+            let sha256 = self.sha256.as_deref().filter(|s| !s.trim().is_empty()).map(normalize_sha256).transpose()?;
+            return Ok(DependencySource::Url { url: trimmed.to_string(), sha256, checksums: self.checksums.clone() });
         }
 
         if let Some(path) = &self.path {
@@ -414,27 +382,15 @@ impl DependencySpec {
         unreachable!("validated exactly one source")
     }
 
-    fn parse_github_source(
-        &self,
-        manifest_path: &Path,
-        alias: &str,
-        repo: &str,
-    ) -> Result<DependencySource> {
+    fn parse_github_source(&self, manifest_path: &Path, alias: &str, repo: &str) -> Result<DependencySource> {
         validate_github_repo(manifest_path, alias, repo)?;
-        let tag = self.tag.as_deref().filter(|t| !t.trim().is_empty()).ok_or_else(|| {
-            WoofError::ManifestInvalid {
-                path: manifest_path.to_path_buf(),
-                message: format!("github dependency '{alias}' requires a non-empty `tag`"),
-            }
+        let tag = self.tag.as_deref().filter(|t| !t.trim().is_empty()).ok_or_else(|| WoofError::ManifestInvalid {
+            path: manifest_path.to_path_buf(),
+            message: format!("github dependency '{alias}' requires a non-empty `tag`"),
         })?;
 
-        let base_url = self
-            .github_base_url
-            .as_deref()
-            .unwrap_or("https://github.com")
-            .trim()
-            .trim_end_matches('/')
-            .to_string();
+        let base_url =
+            self.github_base_url.as_deref().unwrap_or("https://github.com").trim().trim_end_matches('/').to_string();
         validate_remote_url(manifest_path, alias, "github_base_url", &base_url)?;
         let checksums = self.checksums.clone().unwrap_or_else(|| "SHA256SUMS".to_string());
 
@@ -442,18 +398,11 @@ impl DependencySpec {
             if !self.assets.is_empty() {
                 return Err(WoofError::ManifestInvalid {
                     path: manifest_path.to_path_buf(),
-                    message: format!(
-                        "github dependency '{alias}' cannot specify both `asset` and `assets`"
-                    ),
+                    message: format!("github dependency '{alias}' cannot specify both `asset` and `assets`"),
                 });
             }
             validate_asset_filename(manifest_path, alias, asset)?;
-            let sha256 = self
-                .sha256
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .map(normalize_sha256)
-                .transpose()?;
+            let sha256 = self.sha256.as_deref().filter(|s| !s.trim().is_empty()).map(normalize_sha256).transpose()?;
             return Ok(DependencySource::GithubSingleAsset {
                 repo: repo.to_string(),
                 tag: tag.to_string(),
@@ -476,8 +425,7 @@ impl DependencySpec {
             let mut normalized_assets = BTreeMap::new();
             for (name, hash) in &self.assets {
                 validate_asset_filename(manifest_path, alias, name)?;
-                let digest =
-                    if hash.trim().is_empty() { None } else { Some(normalize_sha256(hash)?) };
+                let digest = if hash.trim().is_empty() { None } else { Some(normalize_sha256(hash)?) };
                 normalized_assets.insert(name.clone(), digest);
             }
             return Ok(DependencySource::GithubMultiAsset {
@@ -491,9 +439,7 @@ impl DependencySpec {
 
         Err(WoofError::ManifestInvalid {
             path: manifest_path.to_path_buf(),
-            message: format!(
-                "github dependency '{alias}' requires either `asset` or a non-empty `assets` table"
-            ),
+            message: format!("github dependency '{alias}' requires either `asset` or a non-empty `assets` table"),
         })
     }
 }
@@ -533,9 +479,7 @@ fn validate_remote_url(manifest_path: &Path, alias: &str, field: &str, url: &str
     }
     Err(WoofError::ManifestInvalid {
         path: manifest_path.to_path_buf(),
-        message: format!(
-            "dependency '{alias}' `{field}` must use `https://` or `file://` (got '{url}')"
-        ),
+        message: format!("dependency '{alias}' `{field}` must use `https://` or `file://` (got '{url}')"),
     })
 }
 
@@ -566,9 +510,7 @@ fn validate_github_repo(manifest_path: &Path, alias: &str, repo: &str) -> Result
     if owner.is_empty() || name.is_empty() || parts.next().is_some() {
         return Err(WoofError::ManifestInvalid {
             path: manifest_path.to_path_buf(),
-            message: format!(
-                "invalid github repository '{repo}' for dependency '{alias}': expected `owner/repo`"
-            ),
+            message: format!("invalid github repository '{repo}' for dependency '{alias}': expected `owner/repo`"),
         });
     }
     Ok(())
@@ -584,9 +526,7 @@ fn validate_asset_filename(manifest_path: &Path, alias: &str, filename: &str) ->
     {
         return Err(WoofError::ManifestInvalid {
             path: manifest_path.to_path_buf(),
-            message: format!(
-                "invalid asset filename '{filename}' for dependency '{alias}': must be a plain filename"
-            ),
+            message: format!("invalid asset filename '{filename}' for dependency '{alias}': must be a plain filename"),
         });
     }
     Ok(())

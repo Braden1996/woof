@@ -19,9 +19,7 @@ use toml_edit::{DocumentMut, Item, Table, Value};
 
 use crate::error::{Result, WoofError};
 use crate::hash::to_posix_path;
-use crate::manifest::{
-    DependencySource, DependencySpec, MANIFEST_FILENAME, Manifest, TargetRuntime,
-};
+use crate::manifest::{DependencySource, DependencySpec, MANIFEST_FILENAME, Manifest, TargetRuntime};
 
 /// Severity of a [`LintDiagnostic`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -136,10 +134,9 @@ pub fn sync_workspace(project_root: &Path, check_only: bool) -> Result<SyncRepor
     let mut by_repo: BTreeMap<String, Vec<DepOccurrence>> = BTreeMap::new();
     for item in &loaded {
         let manifest_path = item.dir.join(MANIFEST_FILENAME);
-        for (section, map) in [
-            ("dependencies", &item.manifest.dependencies),
-            ("dev-dependencies", &item.manifest.dev_dependencies),
-        ] {
+        for (section, map) in
+            [("dependencies", &item.manifest.dependencies), ("dev-dependencies", &item.manifest.dev_dependencies)]
+        {
             for (alias, spec) in map {
                 let source = spec.source(&manifest_path, alias)?;
                 if let Some(repo) = github_repo_of(&source) {
@@ -156,8 +153,7 @@ pub fn sync_workspace(project_root: &Path, check_only: bool) -> Result<SyncRepor
     }
 
     let mut mismatches = Vec::new();
-    let mut edits_by_file: BTreeMap<String, Vec<(&'static str, String, DependencySpec)>> =
-        BTreeMap::new();
+    let mut edits_by_file: BTreeMap<String, Vec<(&'static str, String, DependencySpec)>> = BTreeMap::new();
 
     for (repo, occs) in by_repo {
         let tags: BTreeSet<&str> = occs.iter().filter_map(|o| github_tag_of(&o.source)).collect();
@@ -208,10 +204,7 @@ pub fn sync_workspace(project_root: &Path, check_only: bool) -> Result<SyncRepor
     Ok(SyncReport { mismatches, updated_files })
 }
 
-fn load_all_manifests(
-    project_root: &Path,
-    diagnostics: &mut Vec<LintDiagnostic>,
-) -> Result<Vec<LoadedManifest>> {
+fn load_all_manifests(project_root: &Path, diagnostics: &mut Vec<LintDiagnostic>) -> Result<Vec<LoadedManifest>> {
     let root_path = project_root.join(MANIFEST_FILENAME);
     let root_manifest = Manifest::load(&root_path)?;
 
@@ -252,11 +245,7 @@ fn load_all_manifests(
             let rel = member_manifest_path
                 .strip_prefix(project_root)
                 .map_or_else(|_| member_manifest_path.display().to_string(), to_posix_path);
-            loaded.push(LoadedManifest {
-                dir: member_dir,
-                rel_file: rel,
-                manifest: member_manifest,
-            });
+            loaded.push(LoadedManifest { dir: member_dir, rel_file: rel, manifest: member_manifest });
         }
     }
 
@@ -289,9 +278,7 @@ fn lint_single_manifest(
                     rule: "config/missing-path".to_string(),
                     severity: LintSeverity::Error,
                     message: format!("[package].definitions file '{def}' does not exist on disk"),
-                    hint: Some(
-                        "create the `.d.luau` file or remove it from `definitions`".to_string(),
-                    ),
+                    hint: Some("create the `.d.luau` file or remove it from `definitions`".to_string()),
                 });
             }
         }
@@ -299,10 +286,9 @@ fn lint_single_manifest(
 
     let owner_target = item.manifest.package.as_ref().map(|p| p.target);
 
-    for (section, map) in [
-        ("dependencies", &item.manifest.dependencies),
-        ("dev-dependencies", &item.manifest.dev_dependencies),
-    ] {
+    for (section, map) in
+        [("dependencies", &item.manifest.dependencies), ("dev-dependencies", &item.manifest.dev_dependencies)]
+    {
         for (alias, spec) in map {
             let source = spec.source(&manifest_path, alias)?;
 
@@ -325,8 +311,7 @@ fn lint_single_manifest(
             if let (Some(parent_target), Some(dep_target)) = (owner_target, spec.target)
                 && matches!(
                     (parent_target, dep_target),
-                    (TargetRuntime::Wow, TargetRuntime::Roblox)
-                        | (TargetRuntime::Roblox, TargetRuntime::Wow)
+                    (TargetRuntime::Wow, TargetRuntime::Roblox) | (TargetRuntime::Roblox, TargetRuntime::Wow)
                 )
             {
                 diagnostics.push(LintDiagnostic {
@@ -361,8 +346,7 @@ fn lint_unpinned_hashes(
     diagnostics: &mut Vec<LintDiagnostic>,
 ) {
     match source {
-        DependencySource::GithubSingleAsset { sha256: None, .. }
-        | DependencySource::Url { sha256: None, .. } => {
+        DependencySource::GithubSingleAsset { sha256: None, .. } | DependencySource::Url { sha256: None, .. } => {
             diagnostics.push(LintDiagnostic {
                 file: file.to_string(),
                 rule: "security/unpinned-hash".to_string(),
@@ -374,16 +358,12 @@ fn lint_unpinned_hashes(
                 ),
             });
         }
-        DependencySource::GithubMultiAsset { assets, .. }
-            if assets.values().any(Option::is_none) =>
-        {
+        DependencySource::GithubMultiAsset { assets, .. } if assets.values().any(Option::is_none) => {
             diagnostics.push(LintDiagnostic {
                 file: file.to_string(),
                 rule: "security/unpinned-hash".to_string(),
                 severity: LintSeverity::Warning,
-                message: format!(
-                    "[{section}].{alias} has one or more assets without an explicit `sha256` digest"
-                ),
+                message: format!("[{section}].{alias} has one or more assets without an explicit `sha256` digest"),
                 hint: Some(
                     "fill in every asset SHA-256 in `assets = { ... }` or enforce `woof.lock` with `--frozen`"
                         .to_string(),
@@ -408,9 +388,7 @@ fn lint_cross_manifest_drift(occurrences: &[DepOccurrence], diagnostics: &mut Ve
         if tags.len() > 1 {
             let detail: Vec<String> = occs
                 .iter()
-                .map(|o| {
-                    format!("{} ({}={})", o.file, o.alias, github_tag_of(&o.source).unwrap_or("?"))
-                })
+                .map(|o| format!("{} ({}={})", o.file, o.alias, github_tag_of(&o.source).unwrap_or("?")))
                 .collect();
             diagnostics.push(LintDiagnostic {
                 file: occs[0].file.clone(),
@@ -466,14 +444,8 @@ fn lint_cross_manifest_drift(occurrences: &[DepOccurrence], diagnostics: &mut Ve
                 file: occs[0].file.clone(),
                 rule: "drift/alias-conflict".to_string(),
                 severity: LintSeverity::Error,
-                message: format!(
-                    "alias '{alias}' points to different sources across manifests ({})",
-                    files.join(", ")
-                ),
-                hint: Some(
-                    "align the dependency source or give distinct packages distinct aliases"
-                        .to_string(),
-                ),
+                message: format!("alias '{alias}' points to different sources across manifests ({})", files.join(", ")),
+                hint: Some("align the dependency source or give distinct packages distinct aliases".to_string()),
             });
         } else if distinct_specs.len() > 1 {
             let files: Vec<String> = occs.iter().map(|o| o.file.clone()).collect();
@@ -493,16 +465,18 @@ fn lint_cross_manifest_drift(occurrences: &[DepOccurrence], diagnostics: &mut Ve
 
 fn github_repo_of(source: &DependencySource) -> Option<&str> {
     match source {
-        DependencySource::GithubSingleAsset { repo, .. }
-        | DependencySource::GithubMultiAsset { repo, .. } => Some(repo.as_str()),
+        DependencySource::GithubSingleAsset { repo, .. } | DependencySource::GithubMultiAsset { repo, .. } => {
+            Some(repo.as_str())
+        }
         DependencySource::Url { .. } | DependencySource::Path { .. } => None,
     }
 }
 
 fn github_tag_of(source: &DependencySource) -> Option<&str> {
     match source {
-        DependencySource::GithubSingleAsset { tag, .. }
-        | DependencySource::GithubMultiAsset { tag, .. } => Some(tag.as_str()),
+        DependencySource::GithubSingleAsset { tag, .. } | DependencySource::GithubMultiAsset { tag, .. } => {
+            Some(tag.as_str())
+        }
         DependencySource::Url { .. } | DependencySource::Path { .. } => None,
     }
 }
@@ -543,10 +517,7 @@ fn parse_semver_tuple(tag: &str) -> Option<(u64, u64, u64)> {
     Some((major, minor, patch))
 }
 
-fn apply_toml_sync_edits(
-    manifest_path: &Path,
-    edits: &[(&'static str, String, DependencySpec)],
-) -> Result<()> {
+fn apply_toml_sync_edits(manifest_path: &Path, edits: &[(&'static str, String, DependencySpec)]) -> Result<()> {
     let raw = fs::read_to_string(manifest_path).map_err(|e| WoofError::io(manifest_path, e))?;
     let mut doc = raw.parse::<DocumentMut>().map_err(|e| WoofError::ManifestInvalid {
         path: manifest_path.to_path_buf(),

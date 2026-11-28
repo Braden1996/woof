@@ -45,8 +45,7 @@ pub fn is_reparse_or_symlink(path: &Path) -> Result<bool> {
     {
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        Ok(meta.file_type().is_symlink()
-            || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+        Ok(meta.file_type().is_symlink() || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
     }
     #[cfg(not(windows))]
     {
@@ -127,8 +126,7 @@ pub fn create_dir_link(target_dir: &Path, link_path: &Path) -> Result<()> {
     #[cfg(not(windows))]
     {
         let abs_target = fs::canonicalize(target_dir).unwrap_or_else(|_| target_dir.to_path_buf());
-        std::os::unix::fs::symlink(&abs_target, link_path)
-            .map_err(|e| WoofError::io(link_path, e))?;
+        std::os::unix::fs::symlink(&abs_target, link_path).map_err(|e| WoofError::io(link_path, e))?;
         Ok(())
     }
 }
@@ -143,11 +141,7 @@ fn normalize_windows_junction_target(target: &Path) -> Result<PathBuf> {
     let canonical = fs::canonicalize(&abs).unwrap_or(abs);
     // Strip extended verbatim `\\?\` prefix so tools that dislike verbatim paths work cleanly.
     let s = canonical.to_string_lossy();
-    if let Some(stripped) = s.strip_prefix(r"\\?\") {
-        Ok(PathBuf::from(stripped))
-    } else {
-        Ok(canonical)
-    }
+    if let Some(stripped) = s.strip_prefix(r"\\?\") { Ok(PathBuf::from(stripped)) } else { Ok(canonical) }
 }
 
 /// Copy or hardlink all files from `src_tree` into `dest_dir`.
@@ -272,11 +266,7 @@ pub fn materialize_project(
         let package_rel_dir = pkg.locked.effective_package_dir();
         let alias_rel_target = pkg.locked.effective_alias_target();
 
-        materialized.push(MaterializedPackage {
-            resolved: pkg.clone(),
-            package_rel_dir,
-            alias_rel_target,
-        });
+        materialized.push(MaterializedPackage { resolved: pkg.clone(), package_rel_dir, alias_rel_target });
     }
 
     Ok(materialized)
@@ -287,8 +277,7 @@ fn wire_nested_deps(
     id_to_target_dir: &BTreeMap<String, PathBuf>,
     mode: LinkMode,
 ) -> Result<()> {
-    let id_to_pkg: BTreeMap<&str, &ResolvedPackage> =
-        packages.iter().map(|p| (p.locked.id.as_str(), p)).collect();
+    let id_to_pkg: BTreeMap<&str, &ResolvedPackage> = packages.iter().map(|p| (p.locked.id.as_str(), p)).collect();
 
     for pkg in packages {
         if !pkg.locked.uses_nested_wrapper() {
@@ -315,9 +304,7 @@ fn wire_nested_deps(
 
         let mut nested_aliases = serde_json::Map::new();
         for (dep_alias, dep_id) in dep_entries {
-            if let (Some(child_pkg), Some(child_target)) =
-                (id_to_pkg.get(dep_id), id_to_target_dir.get(dep_id))
-            {
+            if let (Some(child_pkg), Some(child_target)) = (id_to_pkg.get(dep_id), id_to_target_dir.get(dep_id)) {
                 let link_dst = nested_dir.join(&dep_alias);
                 if mode == LinkMode::Copy {
                     materialize_tree(child_target, &link_dst, LinkMode::Copy)?;
@@ -352,10 +339,7 @@ fn wire_nested_deps(
 }
 
 pub(crate) fn sanitize_slot_name(alias: &str) -> String {
-    alias
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '_' })
-        .collect()
+    alias.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '_' }).collect()
 }
 
 #[cfg(test)]

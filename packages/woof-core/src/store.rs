@@ -54,9 +54,7 @@ impl Store {
             return Ok(PathBuf::from(override_dir));
         }
         let dirs = BaseDirs::new().ok_or_else(|| {
-            WoofError::InvalidOperation(
-                "could not determine platform cache directory; set WOOF_STORE_DIR".to_string(),
-            )
+            WoofError::InvalidOperation("could not determine platform cache directory; set WOOF_STORE_DIR".to_string())
         })?;
         Ok(dirs.cache_dir().join("woof").join("store").join("v1"))
     }
@@ -111,11 +109,7 @@ impl Store {
         let actual = sha256_file(&path)?;
         if actual != digest {
             let _ = fs::remove_file(&path);
-            return Err(WoofError::HashMismatch {
-                resource: path.display().to_string(),
-                expected: digest,
-                actual,
-            });
+            return Err(WoofError::HashMismatch { resource: path.display().to_string(), expected: digest, actual });
         }
         Ok(Some(path))
     }
@@ -130,11 +124,7 @@ impl Store {
         let actual = hash_directory_tree(&path)?;
         if actual != digest {
             let _ = safe_remove_dir_all(&path);
-            return Err(WoofError::HashMismatch {
-                resource: path.display().to_string(),
-                expected: digest,
-                actual,
-            });
+            return Err(WoofError::HashMismatch { resource: path.display().to_string(), expected: digest, actual });
         }
         Ok(Some(path))
     }
@@ -152,11 +142,7 @@ impl Store {
     }
 
     /// Atomically commit a staged temp file into `blobs/sha256/<ab>/<digest>`.
-    pub fn commit_blob_from_temp(
-        &self,
-        temp_file: NamedTempFile,
-        actual_sha256: &str,
-    ) -> Result<PathBuf> {
+    pub fn commit_blob_from_temp(&self, temp_file: NamedTempFile, actual_sha256: &str) -> Result<PathBuf> {
         let digest = normalize_sha256(actual_sha256)?;
         let dest = self.blob_path(&digest);
         if let Some(parent) = dest.parent() {
@@ -189,11 +175,7 @@ impl Store {
         if let Some(expected) = expected_sha256 {
             let expected = normalize_sha256(expected)?;
             if actual != expected {
-                return Err(WoofError::HashMismatch {
-                    resource: resource.to_string(),
-                    expected,
-                    actual,
-                });
+                return Err(WoofError::HashMismatch { resource: resource.to_string(), expected, actual });
             }
         }
         let mut temp = self.create_temp_file()?;
@@ -231,31 +213,20 @@ impl Store {
     }
 
     /// Register a project's live blob & tree references so `woof store prune` preserves them.
-    pub fn register_project_ref(
-        &self,
-        project_root: &Path,
-        blobs: &[String],
-        trees: &[String],
-    ) -> Result<()> {
+    pub fn register_project_ref(&self, project_root: &Path, blobs: &[String], trees: &[String]) -> Result<()> {
         self.ensure_dirs()?;
-        let canonical_root =
-            fs::canonicalize(project_root).unwrap_or_else(|_| project_root.to_path_buf());
+        let canonical_root = fs::canonicalize(project_root).unwrap_or_else(|_| project_root.to_path_buf());
         let ref_file = self.ref_file_path(&canonical_root);
-        let record = ProjectRef {
-            project_root: canonical_root,
-            blobs: blobs.to_vec(),
-            trees: trees.to_vec(),
-        };
-        let payload = serde_json::to_vec_pretty(&record)
-            .map_err(|source| WoofError::Json { path: ref_file.clone(), source })?;
+        let record = ProjectRef { project_root: canonical_root, blobs: blobs.to_vec(), trees: trees.to_vec() };
+        let payload =
+            serde_json::to_vec_pretty(&record).map_err(|source| WoofError::Json { path: ref_file.clone(), source })?;
         fs::write(&ref_file, payload).map_err(|e| WoofError::io(&ref_file, e))?;
         Ok(())
     }
 
     /// Remove a project's GC registration (called by `woof clean` / `woof nuke`).
     pub fn unregister_project_ref(&self, project_root: &Path) -> Result<()> {
-        let canonical_root =
-            fs::canonicalize(project_root).unwrap_or_else(|_| project_root.to_path_buf());
+        let canonical_root = fs::canonicalize(project_root).unwrap_or_else(|_| project_root.to_path_buf());
         let ref_file = self.ref_file_path(&canonical_root);
         if ref_file.is_file() {
             fs::remove_file(&ref_file).map_err(|e| WoofError::io(&ref_file, e))?;
@@ -271,9 +242,7 @@ impl Store {
         let mut live_trees = BTreeSet::new();
 
         // 1. Inspect project refs; prune refs whose project root or lockfile/packages disappeared.
-        for entry_res in
-            fs::read_dir(self.refs_dir()).map_err(|e| WoofError::io(self.refs_dir(), e))?
-        {
+        for entry_res in fs::read_dir(self.refs_dir()).map_err(|e| WoofError::io(self.refs_dir(), e))? {
             let entry = entry_res.map_err(|e| WoofError::io(self.refs_dir(), e))?;
             let path = entry.path();
             if !path.is_file() {
@@ -341,8 +310,7 @@ impl Store {
                         let item = item_res.path();
                         let name = item_res.file_name().to_string_lossy().into_owned();
                         if !live_trees.contains(&name) {
-                            report.bytes_freed =
-                                report.bytes_freed.saturating_add(dir_size_bytes(&item));
+                            report.bytes_freed = report.bytes_freed.saturating_add(dir_size_bytes(&item));
                             if safe_remove_dir_all(&item).is_ok() {
                                 report.removed_trees += 1;
                             }

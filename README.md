@@ -150,6 +150,23 @@ Global flags accepted by every subcommand:
 
 ---
 
+## Pack a release
+
+Run `woof pack` to write a reproducible `<name>-<version>.zip` in the current directory. Use `-C <DIR>` to select the manifest, `--out-dir <DIR>` to choose the output directory, or `--out <PATH>` to name the ZIP.
+
+For libraries, addons, and binaries, the entry's nearest `src` directory (or its parent directory when there is no `src`) is packed under `src/`. For an entry at the project root, only Lua and Luau files are collected automatically. Test files ending in `.spec.luau` or `.test.luau` are omitted by default. Pass `--include-tests` to keep them.
+
+Type packages ship their declared definitions at normalized manifest-relative paths. Every archive includes a release manifest with production dependencies and, when present, `LICENSE` and `README.md`. Use repeatable `--include <PATH>` for additional files relative to the manifest directory.
+
+```sh
+woof pack --out-dir dist --sha256sums dist/SHA256SUMS --extra-artifact dist/TrueMyth.lua
+woof pack --include definitions/api-shapes.json --include definitions/luau-lsp.settings.json
+```
+
+`--checksums` is an alias for `--sha256sums`. Repeat `--extra-artifact <PATH>` to add release files to the checksum list. Output and extra artifact paths are relative to the working directory.
+
+---
+
 ## How it works
 
 ### Global content-addressed cache

@@ -13,6 +13,7 @@ pub mod lint;
 pub mod lockfile;
 pub mod manifest;
 pub mod ops;
+pub mod pack;
 pub mod resolve;
 pub mod store;
 

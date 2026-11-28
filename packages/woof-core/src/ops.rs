@@ -1,9 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::emit::{
-    WoofGraph, build_graph, prune_luaurc_managed_aliases, read_existing_graph, sync_luaurc,
-};
+use crate::emit::{WoofGraph, build_graph, prune_luaurc_managed_aliases, read_existing_graph, sync_luaurc};
 use crate::error::{Result, WoofError};
 use crate::fetch::Fetcher;
 use crate::hash::hash_directory_tree;
@@ -82,11 +80,7 @@ pub fn init(dir: &Path, options: &InitOptions) -> Result<PathBuf> {
     }
 
     let name = options.name.clone().unwrap_or_else(|| {
-        dir.file_name()
-            .and_then(|s| s.to_str())
-            .filter(|s| !s.is_empty())
-            .unwrap_or("woof-project")
-            .to_string()
+        dir.file_name().and_then(|s| s.to_str()).filter(|s| !s.is_empty()).unwrap_or("woof-project").to_string()
     });
 
     let rendered = Manifest::render_starter(&name, options.kind, options.target, options.workspace);
@@ -99,13 +93,9 @@ pub async fn lock(project_root: &Path, store: &Store, options: LockOptions) -> R
     let manifest = Manifest::load(&project_root.join(MANIFEST_FILENAME))?;
     let fetcher = Fetcher::new(store.clone(), options.offline)?;
 
-    let resolution = resolve_project(
-        project_root,
-        &manifest,
-        &fetcher,
-        ResolveOptions { frozen: false, max_concurrency: None },
-    )
-    .await?;
+    let resolution =
+        resolve_project(project_root, &manifest, &fetcher, ResolveOptions { frozen: false, max_concurrency: None })
+            .await?;
 
     let lock_path = project_root.join(LOCKFILE_FILENAME);
     resolution.lockfile.write(&lock_path)?;
@@ -118,11 +108,7 @@ pub async fn lock(project_root: &Path, store: &Store, options: LockOptions) -> R
 
 /// Resolve, verify, fetch into the global CAS store, materialize `luau_packages/`,
 /// stamp `luau_packages/.woof.lock`, and synchronize `.luaurc`.
-pub async fn install(
-    project_root: &Path,
-    store: &Store,
-    options: InstallOptions,
-) -> Result<InstallReport> {
+pub async fn install(project_root: &Path, store: &Store, options: InstallOptions) -> Result<InstallReport> {
     let manifest = Manifest::load(&project_root.join(MANIFEST_FILENAME))?;
     let fetcher = Fetcher::new(store.clone(), options.offline)?;
 
@@ -170,12 +156,8 @@ pub async fn install(
     // Stamp `luau_packages/.woof.lock` (exact canonical copy of `woof.lock`) and sync `.luaurc`.
     resolution.lockfile.write_installed(project_root)?;
     let graph = build_graph(&manifest, &materialized);
-    let luaurc_updated = sync_luaurc(
-        project_root,
-        &manifest.luaurc,
-        &resolution.lockfile.managed_aliases(),
-        &previously_managed,
-    )?;
+    let luaurc_updated =
+        sync_luaurc(project_root, &manifest.luaurc, &resolution.lockfile.managed_aliases(), &previously_managed)?;
 
     // Register live CAS references for `woof store prune`.
     let (blobs, trees) = collect_store_refs(&resolution.lockfile);
@@ -200,13 +182,9 @@ pub async fn check(project_root: &Path, store: &Store) -> Result<CheckReport> {
 
     // Validate lockfile matches manifest offline & frozen.
     let fetcher = Fetcher::new(store.clone(), true)?;
-    let _resolution = resolve_project(
-        project_root,
-        &manifest,
-        &fetcher,
-        ResolveOptions { frozen: true, max_concurrency: None },
-    )
-    .await?;
+    let _resolution =
+        resolve_project(project_root, &manifest, &fetcher, ResolveOptions { frozen: true, max_concurrency: None })
+            .await?;
 
     let installed_lock_path = Lockfile::installed_lock_path(project_root);
     let installed_bytes = fs::read(&installed_lock_path).map_err(|_| {
@@ -230,11 +208,7 @@ pub async fn check(project_root: &Path, store: &Store) -> Result<CheckReport> {
 
         let installed_dir = project_root.join(locked.effective_package_dir());
         if !installed_dir.is_dir() {
-            errors.push(format!(
-                "materialized directory '{}' for '{}' is missing",
-                installed_dir.display(),
-                locked.id
-            ));
+            errors.push(format!("materialized directory '{}' for '{}' is missing", installed_dir.display(), locked.id));
             continue;
         }
 

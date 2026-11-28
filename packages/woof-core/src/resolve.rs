@@ -7,9 +7,7 @@ use crate::error::{Result, WoofError};
 use crate::fetch::{BlobFetchRequest, DEFAULT_MAX_CONCURRENCY, Fetcher};
 use crate::hash::{hash_directory_tree, to_posix_path};
 use crate::lockfile::{LOCKFILE_FILENAME, LockedArtifact, LockedPackage, LockedSource, Lockfile};
-use crate::manifest::{
-    DependencySource, DependencySpec, MANIFEST_FILENAME, Manifest, PackageKind, TargetRuntime,
-};
+use crate::manifest::{DependencySource, DependencySpec, MANIFEST_FILENAME, Manifest, PackageKind, TargetRuntime};
 
 /// A fully resolved package ready for lockfile writing and project materialization.
 #[derive(Debug, Clone)]
@@ -44,11 +42,7 @@ pub async fn resolve_project(
     options: ResolveOptions,
 ) -> Result<ResolutionResult> {
     let lock_path = project_root.join(LOCKFILE_FILENAME);
-    let existing_lock = if options.frozen || lock_path.is_file() {
-        Some(Lockfile::load(&lock_path)?)
-    } else {
-        None
-    };
+    let existing_lock = if options.frozen || lock_path.is_file() { Some(Lockfile::load(&lock_path)?) } else { None };
 
     let mut ctx = ResolverContext {
         project_root: project_root.to_path_buf(),
@@ -172,8 +166,7 @@ impl ResolverContext {
                 return Ok(pkg_id);
             }
 
-            let prior_locked =
-                self.existing_lock.as_ref().and_then(|l| l.find_by_id(&pkg_id)).cloned();
+            let prior_locked = self.existing_lock.as_ref().and_then(|l| l.find_by_id(&pkg_id)).cloned();
 
             if self.frozen && prior_locked.is_none() {
                 return Err(WoofError::LockfileDrift(format!(
@@ -182,168 +175,123 @@ impl ResolverContext {
             }
 
             // Materialize into CAS tree (or locate local path directory).
-            let (locked_source, artifacts, tree_sha256, source_tree_dir, is_local_path) =
-                match source {
-                    DependencySource::Path { path } => {
-                        let resolved_dir = declaring_dir.join(&path);
-                        if !resolved_dir.is_dir() {
-                            return Err(WoofError::ManifestInvalid {
-                                path: manifest_path,
-                                message: format!(
-                                    "path dependency '{alias}' directory '{}' does not exist",
-                                    resolved_dir.display()
-                                ),
-                            });
-                        }
-                        let canonical_dir = fs::canonicalize(&resolved_dir).unwrap_or(resolved_dir);
-                        let tree_sha256 = hash_directory_tree(&canonical_dir)?;
-                        let rel_from_root = relativize_for_lock(&self.project_root, &canonical_dir);
-                        (
-                            LockedSource::Path { path: rel_from_root },
-                            Vec::new(),
-                            tree_sha256,
-                            canonical_dir,
-                            true,
-                        )
+            let (locked_source, artifacts, tree_sha256, source_tree_dir, is_local_path) = match source {
+                DependencySource::Path { path } => {
+                    let resolved_dir = declaring_dir.join(&path);
+                    if !resolved_dir.is_dir() {
+                        return Err(WoofError::ManifestInvalid {
+                            path: manifest_path,
+                            message: format!(
+                                "path dependency '{alias}' directory '{}' does not exist",
+                                resolved_dir.display()
+                            ),
+                        });
                     }
+                    let canonical_dir = fs::canonicalize(&resolved_dir).unwrap_or(resolved_dir);
+                    let tree_sha256 = hash_directory_tree(&canonical_dir)?;
+                    let rel_from_root = relativize_for_lock(&self.project_root, &canonical_dir);
+                    (LockedSource::Path { path: rel_from_root }, Vec::new(), tree_sha256, canonical_dir, true)
+                }
 
-                    DependencySource::GithubSingleAsset {
+                DependencySource::GithubSingleAsset { repo, tag, asset, sha256, checksums, base_url } => {
+                    let asset_url = format!("{base_url}/{repo}/releases/download/{tag}/{asset}");
+                    let checksums_url = format!("{base_url}/{repo}/releases/download/{tag}/{checksums}");
+
+                    let expected = self
+                        .determine_expected_hash(&asset, sha256.as_deref(), prior_locked.as_ref(), Some(&checksums_url))
+                        .await?;
+
+                    let locked_src = LockedSource::Github {
                         repo,
                         tag,
-                        asset,
-                        sha256,
-                        checksums,
-                        base_url,
-                    } => {
-                        let asset_url =
-                            format!("{base_url}/{repo}/releases/download/{tag}/{asset}");
-                        let checksums_url =
-                            format!("{base_url}/{repo}/releases/download/{tag}/{checksums}");
+                        asset: Some(asset.clone()),
+                        assets: Vec::new(),
+                        strip_prefix: spec.strip_prefix,
+                    };
 
+                    let (artifacts, tree_sha256, tree_dir) = self
+                        .fetch_and_extract_to_cas(
+                            vec![BlobFetchRequest { filename: asset, url: asset_url, expected_sha256: expected }],
+                            prior_locked.as_ref(),
+                            spec.strip_prefix,
+                        )
+                        .await?;
+
+                    (locked_src, artifacts, tree_sha256, tree_dir, false)
+                }
+
+                DependencySource::GithubMultiAsset { repo, tag, assets, checksums, base_url } => {
+                    let checksums_url = format!("{base_url}/{repo}/releases/download/{tag}/{checksums}");
+
+                    let mut requests = Vec::with_capacity(assets.len());
+                    let mut asset_names = Vec::with_capacity(assets.len());
+                    for (filename, explicit_hash) in assets {
+                        let url = format!("{base_url}/{repo}/releases/download/{tag}/{filename}");
                         let expected = self
                             .determine_expected_hash(
-                                &asset,
-                                sha256.as_deref(),
+                                &filename,
+                                explicit_hash.as_deref(),
                                 prior_locked.as_ref(),
                                 Some(&checksums_url),
                             )
                             .await?;
-
-                        let locked_src = LockedSource::Github {
-                            repo,
-                            tag,
-                            asset: Some(asset.clone()),
-                            assets: Vec::new(),
-                            strip_prefix: spec.strip_prefix,
-                        };
-
-                        let (artifacts, tree_sha256, tree_dir) = self
-                            .fetch_and_extract_to_cas(
-                                vec![BlobFetchRequest {
-                                    filename: asset,
-                                    url: asset_url,
-                                    expected_sha256: expected,
-                                }],
-                                prior_locked.as_ref(),
-                                spec.strip_prefix,
-                            )
-                            .await?;
-
-                        (locked_src, artifacts, tree_sha256, tree_dir, false)
+                        asset_names.push(filename.clone());
+                        requests.push(BlobFetchRequest { filename, url, expected_sha256: expected });
                     }
 
-                    DependencySource::GithubMultiAsset {
+                    let locked_src = LockedSource::Github {
                         repo,
                         tag,
-                        assets,
-                        checksums,
-                        base_url,
-                    } => {
-                        let checksums_url =
-                            format!("{base_url}/{repo}/releases/download/{tag}/{checksums}");
+                        asset: None,
+                        assets: asset_names,
+                        strip_prefix: spec.strip_prefix,
+                    };
 
-                        let mut requests = Vec::with_capacity(assets.len());
-                        let mut asset_names = Vec::with_capacity(assets.len());
-                        for (filename, explicit_hash) in assets {
-                            let url =
-                                format!("{base_url}/{repo}/releases/download/{tag}/{filename}");
-                            let expected = self
-                                .determine_expected_hash(
-                                    &filename,
-                                    explicit_hash.as_deref(),
-                                    prior_locked.as_ref(),
-                                    Some(&checksums_url),
-                                )
-                                .await?;
-                            asset_names.push(filename.clone());
-                            requests.push(BlobFetchRequest {
-                                filename,
-                                url,
-                                expected_sha256: expected,
-                            });
-                        }
+                    let (artifacts, tree_sha256, tree_dir) =
+                        self.fetch_and_extract_to_cas(requests, prior_locked.as_ref(), spec.strip_prefix).await?;
 
-                        let locked_src = LockedSource::Github {
-                            repo,
-                            tag,
-                            asset: None,
-                            assets: asset_names,
-                            strip_prefix: spec.strip_prefix,
-                        };
+                    (locked_src, artifacts, tree_sha256, tree_dir, false)
+                }
 
-                        let (artifacts, tree_sha256, tree_dir) = self
-                            .fetch_and_extract_to_cas(
-                                requests,
-                                prior_locked.as_ref(),
-                                spec.strip_prefix,
-                            )
-                            .await?;
+                DependencySource::Url { url, sha256, checksums } => {
+                    let filename = filename_from_url(&url);
+                    let expected = self
+                        .determine_expected_hash(
+                            &filename,
+                            sha256.as_deref(),
+                            prior_locked.as_ref(),
+                            checksums.as_deref(),
+                        )
+                        .await?;
 
-                        (locked_src, artifacts, tree_sha256, tree_dir, false)
-                    }
+                    let locked_src = LockedSource::Url { url: url.clone(), strip_prefix: spec.strip_prefix };
 
-                    DependencySource::Url { url, sha256, checksums } => {
-                        let filename = filename_from_url(&url);
-                        let expected = self
-                            .determine_expected_hash(
-                                &filename,
-                                sha256.as_deref(),
-                                prior_locked.as_ref(),
-                                checksums.as_deref(),
-                            )
-                            .await?;
+                    let (artifacts, tree_sha256, tree_dir) = self
+                        .fetch_and_extract_to_cas(
+                            vec![BlobFetchRequest { filename, url, expected_sha256: expected }],
+                            prior_locked.as_ref(),
+                            spec.strip_prefix,
+                        )
+                        .await?;
 
-                        let locked_src =
-                            LockedSource::Url { url: url.clone(), strip_prefix: spec.strip_prefix };
-
-                        let (artifacts, tree_sha256, tree_dir) = self
-                            .fetch_and_extract_to_cas(
-                                vec![BlobFetchRequest { filename, url, expected_sha256: expected }],
-                                prior_locked.as_ref(),
-                                spec.strip_prefix,
-                            )
-                            .await?;
-
-                        (locked_src, artifacts, tree_sha256, tree_dir, false)
-                    }
-                };
+                    (locked_src, artifacts, tree_sha256, tree_dir, false)
+                }
+            };
 
             // Inspect package's own `woof.toml` if present to discover metadata and transitive deps.
             let nested_manifest_path = source_tree_dir.join(MANIFEST_FILENAME);
-            let nested_manifest = if nested_manifest_path.is_file() {
-                Some(Manifest::load(&nested_manifest_path)?)
-            } else {
-                None
-            };
+            let nested_manifest =
+                if nested_manifest_path.is_file() { Some(Manifest::load(&nested_manifest_path)?) } else { None };
 
             let nested_pkg = nested_manifest.as_ref().and_then(|m| m.package.as_ref());
 
-            let kind = spec.kind.or_else(|| nested_pkg.map(|p| p.kind)).unwrap_or(
-                if spec.definitions.is_empty() { PackageKind::Library } else { PackageKind::Types },
-            );
+            let kind = spec.kind.or_else(|| nested_pkg.map(|p| p.kind)).unwrap_or(if spec.definitions.is_empty() {
+                PackageKind::Library
+            } else {
+                PackageKind::Types
+            });
 
-            let target =
-                spec.target.or_else(|| nested_pkg.map(|p| p.target)).unwrap_or(TargetRuntime::Luau);
+            let target = spec.target.or_else(|| nested_pkg.map(|p| p.target)).unwrap_or(TargetRuntime::Luau);
 
             let entry = spec.entry.clone().or_else(|| nested_pkg.and_then(|p| p.entry.clone()));
 
@@ -370,9 +318,8 @@ impl ResolverContext {
             let mut dep_aliases = BTreeMap::new();
             if let Some(nested) = &nested_manifest {
                 for (child_alias, child_spec) in &nested.dependencies {
-                    let child_id = self
-                        .resolve_edge(&source_tree_dir, child_alias, child_spec, false, dev, stack)
-                        .await?;
+                    let child_id =
+                        self.resolve_edge(&source_tree_dir, child_alias, child_spec, false, dev, stack).await?;
                     dep_aliases.insert(child_alias.clone(), child_id.clone());
                     dep_ids.push(child_id);
                 }
@@ -400,8 +347,7 @@ impl ResolverContext {
                 dependency_aliases: dep_aliases,
             };
 
-            self.resolved_by_id
-                .insert(pkg_id.clone(), ResolvedPackage { locked, source_tree_dir, is_local_path });
+            self.resolved_by_id.insert(pkg_id.clone(), ResolvedPackage { locked, source_tree_dir, is_local_path });
 
             Ok(pkg_id)
         })
@@ -414,9 +360,8 @@ impl ResolverContext {
         prior_locked: Option<&LockedPackage>,
         checksums_url: Option<&str>,
     ) -> Result<Option<String>> {
-        let locked_hash = prior_locked.and_then(|lp| {
-            lp.artifacts.iter().find(|a| a.filename == filename).map(|a| a.sha256.clone())
-        });
+        let locked_hash =
+            prior_locked.and_then(|lp| lp.artifacts.iter().find(|a| a.filename == filename).map(|a| a.sha256.clone()));
 
         // If explicit hash is specified AND we are frozen, it must match the lockfile.
         if let Some(explicit) = explicit_sha256 {
@@ -448,14 +393,8 @@ impl ResolverContext {
                 let map = self.fetcher.fetch_sha256sums(sums_url).await?;
                 self.checksum_cache.insert(sums_url.to_string(), map);
             }
-            let digest = self
-                .checksum_cache
-                .get(sums_url)
-                .and_then(|m| m.get(filename))
-                .cloned()
-                .ok_or_else(|| WoofError::ChecksumNotFound {
-                filename: filename.to_string(),
-                checksums_source: sums_url.to_string(),
+            let digest = self.checksum_cache.get(sums_url).and_then(|m| m.get(filename)).cloned().ok_or_else(|| {
+                WoofError::ChecksumNotFound { filename: filename.to_string(), checksums_source: sums_url.to_string() }
             })?;
             return Ok(Some(digest));
         }
@@ -478,15 +417,11 @@ impl ResolverContext {
             let all_match_locked = requests.len() == locked.artifacts.len()
                 && requests.iter().all(|req| {
                     req.expected_sha256.as_deref().is_some_and(|exp| {
-                        locked
-                            .artifacts
-                            .iter()
-                            .any(|a| a.filename == req.filename && a.sha256 == exp)
+                        locked.artifacts.iter().any(|a| a.filename == req.filename && a.sha256 == exp)
                     })
                 });
             if all_match_locked
-                && let Some(verified_tree) =
-                    self.fetcher.store().get_verified_tree(&locked.tree_sha256)?
+                && let Some(verified_tree) = self.fetcher.store().get_verified_tree(&locked.tree_sha256)?
             {
                 return Ok((locked.artifacts.clone(), locked.tree_sha256.clone(), verified_tree));
             }
@@ -497,24 +432,14 @@ impl ResolverContext {
 
         let artifacts: Vec<LockedArtifact> = fetched
             .iter()
-            .map(|b| LockedArtifact {
-                filename: b.filename.clone(),
-                url: b.url.clone(),
-                sha256: b.sha256.clone(),
-            })
+            .map(|b| LockedArtifact { filename: b.filename.clone(), url: b.url.clone(), sha256: b.sha256.clone() })
             .collect();
 
         // Extract all artifacts into a clean temporary staging directory, then commit atomically to CAS.
         let staging = self.fetcher.store().create_staging_dir()?;
         let limits = ExtractLimits::default();
         for blob in &fetched {
-            materialize_artifact_to_dir(
-                &blob.path,
-                &blob.filename,
-                staging.path(),
-                &limits,
-                strip_prefix,
-            )?;
+            materialize_artifact_to_dir(&blob.path, &blob.filename, staging.path(), &limits, strip_prefix)?;
         }
 
         let (tree_sha256, tree_dir) = self.fetcher.store().commit_tree_from_staging(staging)?;
@@ -534,11 +459,7 @@ impl ResolverContext {
     }
 }
 
-fn compute_package_id(
-    project_root: &Path,
-    declaring_dir: &Path,
-    source: &DependencySource,
-) -> String {
+fn compute_package_id(project_root: &Path, declaring_dir: &Path, source: &DependencySource) -> String {
     match source {
         DependencySource::GithubSingleAsset { repo, tag, asset, .. } => {
             format!("github:{repo}@{tag}:{asset}")
@@ -558,8 +479,7 @@ fn compute_package_id(
 }
 
 fn relativize_for_lock(project_root: &Path, target: &Path) -> String {
-    let canonical_root =
-        fs::canonicalize(project_root).unwrap_or_else(|_| project_root.to_path_buf());
+    let canonical_root = fs::canonicalize(project_root).unwrap_or_else(|_| project_root.to_path_buf());
     if let Ok(stripped) = target.strip_prefix(&canonical_root) {
         let p = to_posix_path(stripped);
         if p.is_empty() { ".".to_string() } else { p }

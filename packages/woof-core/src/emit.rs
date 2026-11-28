@@ -59,12 +59,9 @@ pub struct GraphPackage {
 /// Build the deterministic [`WoofGraph`] from materialized packages.
 pub fn build_graph(manifest: &Manifest, materialized: &[MaterializedPackage]) -> WoofGraph {
     let root = match &manifest.package {
-        Some(pkg) => GraphRoot {
-            name: pkg.name.clone(),
-            version: pkg.version.clone(),
-            kind: pkg.kind,
-            target: pkg.target,
-        },
+        Some(pkg) => {
+            GraphRoot { name: pkg.name.clone(), version: pkg.version.clone(), kind: pkg.kind, target: pkg.target }
+        }
         None => GraphRoot {
             name: "workspace".to_string(),
             version: "0.0.0".to_string(),
@@ -79,10 +76,7 @@ pub fn build_graph(manifest: &Manifest, materialized: &[MaterializedPackage]) ->
 
     for mat in materialized {
         let locked = &mat.resolved.locked;
-        let entry = locked
-            .entry
-            .as_ref()
-            .map(|e| format!("{}/{}", mat.package_rel_dir, to_posix_path(Path::new(e))));
+        let entry = locked.entry.as_ref().map(|e| format!("{}/{}", mat.package_rel_dir, to_posix_path(Path::new(e))));
 
         let mut pkg_defs = Vec::new();
         for def in &locked.definitions {
@@ -95,11 +89,7 @@ pub fn build_graph(manifest: &Manifest, materialized: &[MaterializedPackage]) ->
 
         // Expose direct non-type-only packages (and type packages with an explicit entry/subpath)
         // in `.luaurc` aliases.
-        if locked.direct
-            && (locked.kind != PackageKind::Types
-                || locked.entry.is_some()
-                || locked.subpath.is_some())
-        {
+        if locked.direct && (locked.kind != PackageKind::Types || locked.entry.is_some() || locked.subpath.is_some()) {
             aliases.insert(locked.alias.clone(), format!("./{}", mat.alias_rel_target));
         }
 
@@ -145,8 +135,8 @@ pub fn write_graph(project_root: &Path, graph: &WoofGraph) -> Result<PathBuf> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| WoofError::io(parent, e))?;
     }
-    let mut rendered = serde_json::to_string_pretty(graph)
-        .map_err(|source| WoofError::Json { path: path.clone(), source })?;
+    let mut rendered =
+        serde_json::to_string_pretty(graph).map_err(|source| WoofError::Json { path: path.clone(), source })?;
     rendered.push('\n');
     fs::write(&path, rendered).map_err(|e| WoofError::io(&path, e))?;
     Ok(path)
@@ -179,13 +169,9 @@ pub fn sync_luaurc(
         return Ok(None);
     }
 
-    let aliases_val =
-        root_obj.entry("aliases".to_string()).or_insert_with(|| Value::Object(Map::new()));
+    let aliases_val = root_obj.entry("aliases".to_string()).or_insert_with(|| Value::Object(Map::new()));
     let aliases_map = aliases_val.as_object_mut().ok_or_else(|| {
-        WoofError::InvalidOperation(format!(
-            "'{}' has a non-object `aliases` field",
-            luaurc_path.display()
-        ))
+        WoofError::InvalidOperation(format!("'{}' has a non-object `aliases` field", luaurc_path.display()))
     })?;
 
     // Remove previously woof-managed aliases that are no longer present.
@@ -247,8 +233,8 @@ fn read_luaurc_object(path: &Path) -> Result<Map<String, Value>> {
         return Ok(Map::new());
     }
     let raw = fs::read_to_string(path).map_err(|e| WoofError::io(path, e))?;
-    let val: Value = serde_json::from_str(&raw)
-        .map_err(|source| WoofError::Json { path: path.to_path_buf(), source })?;
+    let val: Value =
+        serde_json::from_str(&raw).map_err(|source| WoofError::Json { path: path.to_path_buf(), source })?;
     match val {
         Value::Object(map) => Ok(map),
         _ => Err(WoofError::InvalidOperation(format!(
