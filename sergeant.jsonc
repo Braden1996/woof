@@ -4,6 +4,7 @@
   "packages": ["packages/*"],
   "rust": {
     "cache": "local",
+    "preset": "strict",
   },
   "boundaries": {
     "noUnitCycles": true,

@@ -1,0 +1,3 @@
+# Clippy reads its settings from `.cargo/clippy.toml`, beside the cargo-deny policy.
+[env]
+CLIPPY_CONF_DIR = { value = ".cargo", relative = true }

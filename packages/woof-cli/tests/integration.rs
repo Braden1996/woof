@@ -1,14 +1,18 @@
-#![allow(clippy::expect_used, clippy::too_many_lines)]
+#![expect(
+    clippy::expect_used,
+    clippy::too_many_lines,
+    reason = "a test fails by panicking, and each scenario reads top to bottom"
+)]
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write;
+use std::io::Write as _;
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 
-use sha2::{Digest, Sha256};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use sha2::{Digest as _, Sha256};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 use woof_core::emit::GRAPH_FILENAME;
 use woof_core::error::WoofError;
@@ -37,7 +41,7 @@ impl MockHttpServer {
                 };
                 let routes = Arc::clone(&routes);
                 tokio::spawn(async move {
-                    let mut buf = [0u8; 4096];
+                    let mut buf = [0_u8; 4096];
                     let Ok(n) = socket.read(&mut buf).await else {
                         return;
                     };
@@ -103,7 +107,7 @@ async fn changing_strip_prefix_reextracts_cached_archive_in_both_directions() {
     let store = Store::open(store_dir.path().to_path_buf()).expect("open store");
     let archive = build_zip_bytes(&[("lib-1.0.0/src/init.luau", b"return {}\n")]);
     let sha = sha256_hex(&archive);
-    let server = MockHttpServer::start(BTreeMap::from([("/lib.zip".to_string(), archive)])).await;
+    let server = MockHttpServer::start(BTreeMap::from([("/lib.zip".to_owned(), archive)])).await;
     let url = format!("{}/lib.zip", server.base_url);
     let root = project.path();
     let lock_path = root.join(LOCKFILE_FILENAME);
@@ -141,7 +145,7 @@ async fn frozen_install_rejects_strip_prefix_drift() {
     let store = Store::open(store_dir.path().to_path_buf()).expect("open store");
     let archive = build_zip_bytes(&[("lib-1.0.0/src/init.luau", b"return {}\n")]);
     let sha = sha256_hex(&archive);
-    let server = MockHttpServer::start(BTreeMap::from([("/lib.zip".to_string(), archive)])).await;
+    let server = MockHttpServer::start(BTreeMap::from([("/lib.zip".to_owned(), archive)])).await;
     let url = format!("{}/lib.zip", server.base_url);
     let root = project.path();
     let lock_path = root.join(LOCKFILE_FILENAME);
@@ -177,7 +181,7 @@ async fn assert_install_and_check_reject_package_path(
     let store = Store::open(store_dir.path().to_path_buf()).expect("open store");
     let archive = build_zip_bytes(files);
     let sha = sha256_hex(&archive);
-    let server = MockHttpServer::start(BTreeMap::from([("/lib.zip".to_string(), archive)])).await;
+    let server = MockHttpServer::start(BTreeMap::from([("/lib.zip".to_owned(), archive)])).await;
     let root = project.path();
     write_archive_dependency(root, &format!("{}/lib.zip", server.base_url), &sha, fields);
 
@@ -296,23 +300,23 @@ async fn speedline_full_flow_github_assets_definitions_transitive_offline_and_de
 
     let mut routes = BTreeMap::new();
     routes.insert(
-        "/Braden1996/luau-true-myth/releases/download/v0.1.0/luau-true-myth-0.1.0.zip".to_string(),
+        "/Braden1996/luau-true-myth/releases/download/v0.1.0/luau-true-myth-0.1.0.zip".to_owned(),
         truemyth_zip,
     );
     routes.insert(
-        "/Braden1996/wow-forever-myth/releases/download/v0.5.0/wow-forever-myth-0.5.0.zip".to_string(),
+        "/Braden1996/wow-forever-myth/releases/download/v0.5.0/wow-forever-myth-0.5.0.zip".to_owned(),
         helper_zip,
     );
     routes.insert(
-        "/Braden1996/wow-forever-myth/releases/download/v0.5.0/SHA256SUMS".to_string(),
+        "/Braden1996/wow-forever-myth/releases/download/v0.5.0/SHA256SUMS".to_owned(),
         helper_sums.into_bytes(),
     );
     routes.insert(
-        "/Braden1996/wow-forever-luau-types/releases/download/v0.6.0/wow-forever.d.luau".to_string(),
+        "/Braden1996/wow-forever-luau-types/releases/download/v0.6.0/wow-forever.d.luau".to_owned(),
         wow_d_luau.to_vec(),
     );
     routes.insert(
-        "/Braden1996/wow-forever-luau-types/releases/download/v0.6.0/api-shapes.json".to_string(),
+        "/Braden1996/wow-forever-luau-types/releases/download/v0.6.0/api-shapes.json".to_owned(),
         api_shapes.to_vec(),
     );
 
@@ -381,9 +385,8 @@ wow-types = {{ github = "Braden1996/wow-forever-luau-types", tag = "v0.6.0", kin
 
     // Check `luau_packages/.woof.lock` matches `woof.lock` byte-for-byte and carries aliases/defs.
     let lock_bytes = fs::read_to_string(project_dir.join(LOCKFILE_FILENAME)).expect("read woof.lock");
-    let installed_lock_bytes =
-        fs::read_to_string(project_dir.join(PACKAGES_DIR_NAME).join(woof_core::lockfile::INSTALLED_LOCK_FILENAME))
-            .expect("read luau_packages/.woof.lock");
+    let installed_lock_bytes = fs::read_to_string(project_dir.join(PACKAGES_DIR_NAME).join(INSTALLED_LOCK_FILENAME))
+        .expect("read luau_packages/.woof.lock");
     assert_eq!(installed_lock_bytes, lock_bytes);
     assert!(
         !project_dir.join(PACKAGES_DIR_NAME).join(GRAPH_FILENAME).exists(),
@@ -465,7 +468,7 @@ async fn sha256_mismatch_fails_closed_without_polluting_cas_or_workspace() {
 
     let payload = build_zip_bytes(&[("init.luau", b"return 'tampered'\n")]);
     let mut routes = BTreeMap::new();
-    routes.insert("/pkg.zip".to_string(), payload);
+    routes.insert("/pkg.zip".to_owned(), payload);
     let server = MockHttpServer::start(routes).await;
 
     let wrong_sha = "0".repeat(64);
@@ -498,7 +501,7 @@ async fn zip_slip_archive_rejected_during_install() {
     let evil_zip = build_zip_bytes(&[("../escaped.luau", b"return 'pwned'\n")]);
     let evil_sha = sha256_hex(&evil_zip);
     let mut routes = BTreeMap::new();
-    routes.insert("/evil.zip".to_string(), evil_zip);
+    routes.insert("/evil.zip".to_owned(), evil_zip);
     let server = MockHttpServer::start(routes).await;
 
     fs::write(
@@ -654,14 +657,14 @@ fn cli_binary_init_and_store_path_smoke_test() {
     let dup = ops::init(
         &project_dir,
         &InitOptions {
-            name: Some("my-addon".to_string()),
+            name: Some("my-addon".to_owned()),
             kind: PackageKind::Addon,
             target: TargetRuntime::Wow,
             workspace: false,
             force: false,
         },
     );
-    assert!(dup.is_err());
+    dup.unwrap_err();
 
     let store_path_out = Command::new(bin)
         .args(["--store-dir", store_dir.to_str().expect("utf8 path"), "store", "path"])
@@ -687,9 +690,9 @@ async fn transitive_deps_emit_nested_luaurc_and_pass_integrity_check() {
 
     // Start mock server first so pkg A's manifest can point to its base_url.
     let mut routes = BTreeMap::new();
-    routes.insert("/org/leaf/releases/download/v1.0.0/leaf-1.0.0.zip".to_string(), leaf_zip);
+    routes.insert("/org/leaf/releases/download/v1.0.0/leaf-1.0.0.zip".to_owned(), leaf_zip);
     routes.insert(
-        "/org/leaf/releases/download/v1.0.0/SHA256SUMS".to_string(),
+        "/org/leaf/releases/download/v1.0.0/SHA256SUMS".to_owned(),
         format!("{leaf_sha}  leaf-1.0.0.zip\n").into_bytes(),
     );
     let leaf_server = MockHttpServer::start(routes).await;
@@ -708,9 +711,9 @@ async fn transitive_deps_emit_nested_luaurc_and_pass_integrity_check() {
     let mid_sha = sha256_hex(&mid_zip);
 
     let mut mid_routes = BTreeMap::new();
-    mid_routes.insert("/org/mid/releases/download/v1.0.0/mid-1.0.0.zip".to_string(), mid_zip);
+    mid_routes.insert("/org/mid/releases/download/v1.0.0/mid-1.0.0.zip".to_owned(), mid_zip);
     mid_routes.insert(
-        "/org/mid/releases/download/v1.0.0/SHA256SUMS".to_string(),
+        "/org/mid/releases/download/v1.0.0/SHA256SUMS".to_owned(),
         format!("{mid_sha}  mid-1.0.0.zip\n").into_bytes(),
     );
     let mid_server = MockHttpServer::start(mid_routes).await;
@@ -761,7 +764,7 @@ async fn transitive_deps_emit_nested_luaurc_and_pass_integrity_check() {
     // Tampering with `luau_packages/.woof.lock` fails `woof check`.
     fs::write(project_dir.join(PACKAGES_DIR_NAME).join(INSTALLED_LOCK_FILENAME), "# drifted\n")
         .expect("corrupt receipt");
-    assert!(ops::check(&project_dir, &store).await.is_err());
+    ops::check(&project_dir, &store).await.unwrap_err();
 
     mid_server.stop();
     leaf_server.stop();

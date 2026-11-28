@@ -208,25 +208,21 @@ pub fn materialize_project(
 
     // Map package ID -> materialized directory inside `.woof/pkgs/` (or local source dir).
     let mut id_to_target_dir: BTreeMap<String, PathBuf> = BTreeMap::new();
-    let mut id_to_slot_rel: BTreeMap<String, String> = BTreeMap::new();
 
     // Pass 1: materialize every package into `.woof/pkgs/<slot>` (or prepare local path target).
     for pkg in packages {
         let short_hash = &pkg.locked.tree_sha256[..16.min(pkg.locked.tree_sha256.len())];
         let slot_name = format!("{}@{short_hash}", sanitize_slot_name(&pkg.locked.alias));
         let slot_dir = virtual_pkgs_dir.join(&slot_name);
-        let slot_rel = format!("{PACKAGES_DIR_NAME}/{VIRTUAL_STORE_DIR}/{slot_name}");
 
         if pkg.is_local_path {
             if mode == LinkMode::Copy {
                 materialize_tree(&pkg.source_tree_dir, &slot_dir, LinkMode::Copy)?;
                 id_to_target_dir.insert(pkg.locked.id.clone(), slot_dir);
-                id_to_slot_rel.insert(pkg.locked.id.clone(), slot_rel);
             } else {
                 // For local path deps in Auto/Hardlink mode, point junctions directly to the local
                 // source directory (safe_remove_dir_all guarantees we never touch the target!).
                 id_to_target_dir.insert(pkg.locked.id.clone(), pkg.source_tree_dir.clone());
-                id_to_slot_rel.insert(pkg.locked.id.clone(), slot_rel);
             }
         } else if pkg.locked.uses_nested_wrapper() {
             // Materialize packages with transitive dependencies under `<slot>/pkg/` so
@@ -234,11 +230,9 @@ pub fn materialize_project(
             // CAS tree without mutating hardlinks or affecting `tree_sha256`.
             materialize_tree(&pkg.source_tree_dir, &slot_dir.join("pkg"), mode)?;
             id_to_target_dir.insert(pkg.locked.id.clone(), slot_dir);
-            id_to_slot_rel.insert(pkg.locked.id.clone(), slot_rel);
         } else {
             materialize_tree(&pkg.source_tree_dir, &slot_dir, mode)?;
             id_to_target_dir.insert(pkg.locked.id.clone(), slot_dir);
-            id_to_slot_rel.insert(pkg.locked.id.clone(), slot_rel);
         }
     }
 
@@ -343,7 +337,6 @@ pub(crate) fn sanitize_slot_name(alias: &str) -> String {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
 

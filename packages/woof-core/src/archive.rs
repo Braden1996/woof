@@ -55,7 +55,7 @@ impl ArchiveKind {
 pub fn validate_archive_member_path(raw: &str, archive_name: &str) -> Result<PathBuf> {
     if raw.contains('\0') {
         return Err(WoofError::ArchiveSecurity {
-            archive: archive_name.to_string(),
+            archive: archive_name.to_owned(),
             reason: format!("entry path contains NUL byte: '{raw}'"),
         });
     }
@@ -63,7 +63,7 @@ pub fn validate_archive_member_path(raw: &str, archive_name: &str) -> Result<Pat
     let normalized = raw.replace('\\', "/");
     if normalized.starts_with('/') {
         return Err(WoofError::ArchiveSecurity {
-            archive: archive_name.to_string(),
+            archive: archive_name.to_owned(),
             reason: format!("absolute path rejected: '{raw}'"),
         });
     }
@@ -72,7 +72,7 @@ pub fn validate_archive_member_path(raw: &str, archive_name: &str) -> Result<Pat
     let bytes = normalized.as_bytes();
     if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
         return Err(WoofError::ArchiveSecurity {
-            archive: archive_name.to_string(),
+            archive: archive_name.to_owned(),
             reason: format!("drive-prefixed path rejected: '{raw}'"),
         });
     }
@@ -84,25 +84,25 @@ pub fn validate_archive_member_path(raw: &str, archive_name: &str) -> Result<Pat
         }
         if part == ".." {
             return Err(WoofError::ArchiveSecurity {
-                archive: archive_name.to_string(),
+                archive: archive_name.to_owned(),
                 reason: format!("path traversal (`..`) rejected: '{raw}'"),
             });
         }
         if part.contains(':') {
             return Err(WoofError::ArchiveSecurity {
-                archive: archive_name.to_string(),
+                archive: archive_name.to_owned(),
                 reason: format!("colon / Windows Alternate Data Stream rejected: '{raw}'"),
             });
         }
         if part.ends_with('.') || part.ends_with(' ') {
             return Err(WoofError::ArchiveSecurity {
-                archive: archive_name.to_string(),
+                archive: archive_name.to_owned(),
                 reason: format!("trailing dot or space in path component rejected: '{raw}'"),
             });
         }
         if is_windows_reserved_name(part) {
             return Err(WoofError::ArchiveSecurity {
-                archive: archive_name.to_string(),
+                archive: archive_name.to_owned(),
                 reason: format!("reserved Windows device name rejected: '{raw}'"),
             });
         }
@@ -113,7 +113,7 @@ pub fn validate_archive_member_path(raw: &str, archive_name: &str) -> Result<Pat
     for comp in clean.components() {
         if !matches!(comp, Component::Normal(_)) {
             return Err(WoofError::ArchiveSecurity {
-                archive: archive_name.to_string(),
+                archive: archive_name.to_owned(),
                 reason: format!("disallowed path component rejected: '{raw}'"),
             });
         }
@@ -225,7 +225,7 @@ pub fn extract_zip_safe(
 
     let common_prefix = if strip_prefix { detect_single_top_dir(&validated_paths) } else { None };
 
-    let mut total_bytes = 0u64;
+    let mut total_bytes = 0_u64;
     for (i, rel) in validated_paths.into_iter().enumerate() {
         let mut entry = archive
             .by_index(i)
@@ -269,8 +269,8 @@ pub fn extract_tar_gz_safe(
     let file = File::open(archive_path).map_err(|e| WoofError::io(archive_path, e))?;
     let mut archive = TarArchive::new(GzDecoder::new(file));
 
-    let mut file_count = 0usize;
-    let mut total_bytes = 0u64;
+    let mut file_count = 0_usize;
+    let mut total_bytes = 0_u64;
     let mut seen_files_lower = std::collections::BTreeSet::new();
 
     for entry_res in archive
@@ -295,6 +295,7 @@ pub fn extract_tar_gz_safe(
             .to_string_lossy()
             .into_owned();
 
+        #[expect(clippy::wildcard_enum_match_arm, reason = "an entry type tar adds later is rejected too")]
         match entry_type {
             EntryType::Regular | EntryType::Continuous | EntryType::Directory => {}
             EntryType::Symlink | EntryType::Link => {
@@ -351,13 +352,13 @@ fn scan_tar_gz_common_prefix(archive_path: &Path, archive_name: &str) -> Result<
     let mut paths = Vec::new();
     for entry_res in scan_archive
         .entries()
-        .map_err(|e| WoofError::ArchiveExtract { archive: archive_name.to_string(), message: e.to_string() })?
+        .map_err(|e| WoofError::ArchiveExtract { archive: archive_name.to_owned(), message: e.to_string() })?
     {
         let entry = entry_res
-            .map_err(|e| WoofError::ArchiveExtract { archive: archive_name.to_string(), message: e.to_string() })?;
+            .map_err(|e| WoofError::ArchiveExtract { archive: archive_name.to_owned(), message: e.to_string() })?;
         let raw = entry
             .path()
-            .map_err(|e| WoofError::ArchiveExtract { archive: archive_name.to_string(), message: e.to_string() })?
+            .map_err(|e| WoofError::ArchiveExtract { archive: archive_name.to_owned(), message: e.to_string() })?
             .to_string_lossy()
             .into_owned();
         paths.push(validate_archive_member_path(&raw, archive_name)?);
@@ -405,7 +406,7 @@ fn copy_bounded<R: Read>(
     if written > cap {
         let _ = fs::remove_file(out_path);
         return Err(WoofError::ArchiveSecurity {
-            archive: archive_name.to_string(),
+            archive: archive_name.to_owned(),
             reason: format!(
                 "decompressed size exceeded safety limit ({} bytes max per file, {} bytes max total)",
                 limits.max_file_bytes, limits.max_total_bytes
@@ -442,9 +443,8 @@ fn strip_common_prefix(rel: &Path, prefix: Option<&str>) -> PathBuf {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used)]
 mod tests {
-    use std::io::Write;
+    use std::io::Write as _;
 
     use zip::write::SimpleFileOptions;
 

@@ -13,24 +13,100 @@ authors = ["Braden Marshall <me+github@bradenm.co.uk>"]
 keywords = ["luau", "package-manager", "lune", "wow", "sergeant"]
 categories = ["command-line-utilities", "development-tools"]
 
+# Held to Sergeant's `strict` Rust preset (`"rust": { "preset": "strict" }` in sergeant.jsonc),
+# which `sgt doctor` checks and `sgt doctor --fix` writes. A preset lint is loosened only through
+# `rust.relax`, with its reason.
 [workspace.lints.rust]
 unsafe_code = "forbid"
+rust_2018_idioms = { level = "warn", priority = -1 }
+ambiguous_negative_literals = "warn"
+macro_use_extern_crate = "warn"
+meta_variable_misuse = "warn"
 missing_debug_implementations = "warn"
+redundant_imports = "warn"
+redundant_lifetimes = "warn"
+single_use_lifetimes = "warn"
+trivial_casts = "warn"
+trivial_numeric_casts = "warn"
+unit_bindings = "warn"
+unnameable_types = "warn"
 unreachable_pub = "warn"
+unused_import_braces = "warn"
+unused_lifetimes = "warn"
+unused_qualifications = "warn"
 
 [workspace.lints.clippy]
-all = { level = "warn", priority = -1 }
+all = { level = "deny", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
-dbg_macro = "deny"
-todo = "deny"
-unimplemented = "deny"
+nursery = { level = "warn", priority = -1 }
+# Errors are values. Nothing outside tests may abort the process.
 unwrap_used = "deny"
 expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+exit = "deny"
+mem_forget = "deny"
+unwrap_in_result = "warn"
+panic_in_result_fn = "warn"
+# A lint is turned off with `#[expect]` and a reason, so the exception goes when its cause does.
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+# A module with children is `thing.rs` beside `thing/`.
+mod_module_files = "deny"
+# Iterating a hash map or set visits its entries in an order that changes between runs.
+iter_over_hash_type = "warn"
+# A new enum variant is handled wherever its enum is matched.
+wildcard_enum_match_arm = "warn"
+# Nothing that went wrong is silently thrown away.
+map_err_ignore = "warn"
+unused_result_ok = "warn"
+# Lints from clippy's restriction group that strict code meets and keeps meeting.
+assertions_on_result_states = "warn"
+cfg_not_test = "warn"
+clone_on_ref_ptr = "warn"
+decimal_literal_representation = "warn"
+deref_by_slicing = "warn"
+doc_include_without_cfg = "warn"
+empty_drop = "warn"
+empty_enum_variants_with_brackets = "warn"
+empty_structs_with_brackets = "warn"
+float_cmp_const = "warn"
+fn_to_numeric_cast_any = "warn"
+format_push_string = "warn"
+get_unwrap = "warn"
+if_then_some_else_none = "warn"
+infinite_loop = "warn"
+lossy_float_literal = "warn"
+mixed_read_write_in_expression = "warn"
+mutex_atomic = "warn"
+needless_raw_strings = "warn"
+pathbuf_init_then_push = "warn"
+pub_without_shorthand = "warn"
+rc_mutex = "warn"
+redundant_test_prefix = "warn"
+redundant_type_annotations = "warn"
+renamed_function_params = "warn"
+rest_pat_in_fully_bound_structs = "warn"
+str_to_string = "warn"
+string_lit_chars_any = "warn"
+suspicious_xor_used_as_pow = "warn"
+try_err = "warn"
+undocumented_unsafe_blocks = "warn"
+unneeded_field_pattern = "warn"
+unseparated_literal_suffix = "warn"
+unused_trait_names = "warn"
+# This workspace's own: pedantic lints that argue with how a published CLI is documented.
 module_name_repetitions = "allow"
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"
 must_use_candidate = "allow"
 struct_excessive_bools = "allow"
+# Nursery lints that argue with how this code is written.
+option_if_let_else = "allow"
+# Commands await their futures on the runtime `main` starts and never spawn them.
+future_not_send = "allow"
 
 [workspace.dependencies]
 woof-core = { version = "0.3.0", path = "packages/woof-core" }
@@ -57,6 +133,8 @@ walkdir = "2"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [profile.release]
+# Integer overflow stops the program instead of wrapping silently.
+overflow-checks = true
 lto = "thin"
 codegen-units = 1
 strip = true

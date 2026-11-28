@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::Read;
+use std::io::Read as _;
 use std::path::Path;
 
-use sha2::{Digest, Sha256};
+use sha2::{Digest as _, Sha256};
 use walkdir::WalkDir;
 
 use crate::error::{Result, WoofError};
@@ -14,7 +14,7 @@ const READ_BUF_SIZE: usize = 64 * 1024;
 pub fn normalize_sha256(input: &str) -> Result<String> {
     let trimmed = input.trim();
     if trimmed.len() != 64 || !trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(WoofError::InvalidHash(input.to_string()));
+        return Err(WoofError::InvalidHash(input.to_owned()));
     }
     Ok(trimmed.to_ascii_lowercase())
 }
@@ -30,7 +30,7 @@ pub fn sha256_bytes(bytes: &[u8]) -> String {
 pub fn sha256_file(path: &Path) -> Result<String> {
     let mut file = File::open(path).map_err(|e| WoofError::io(path, e))?;
     let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; READ_BUF_SIZE];
+    let mut buf = vec![0_u8; READ_BUF_SIZE];
     loop {
         let n = file.read(&mut buf).map_err(|e| WoofError::io(path, e))?;
         if n == 0 {
@@ -111,7 +111,7 @@ pub fn parse_sha256sums(contents: &str) -> BTreeMap<String, String> {
         };
         let filename = rest.trim_start().trim_start_matches('*').trim_start_matches("./");
         if !filename.is_empty() {
-            map.insert(filename.to_string(), digest);
+            map.insert(filename.to_owned(), digest);
         }
     }
     map
@@ -120,9 +120,9 @@ pub fn parse_sha256sums(contents: &str) -> BTreeMap<String, String> {
 /// Convert a relative path to normalized forward-slash POSIX notation.
 pub fn to_posix_path(path: &Path) -> String {
     path.components()
-        .filter_map(|c| match c {
-            std::path::Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
-            _ => None,
+        .filter_map(|c| {
+            let std::path::Component::Normal(s) = c else { return None };
+            Some(s.to_string_lossy().into_owned())
         })
         .collect::<Vec<_>>()
         .join("/")
@@ -159,7 +159,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_sha256() {
-        assert!(normalize_sha256("not-a-hash").is_err());
-        assert!(normalize_sha256("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz").is_err());
+        normalize_sha256("not-a-hash").unwrap_err();
+        normalize_sha256("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz").unwrap_err();
     }
 }

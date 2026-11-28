@@ -140,7 +140,7 @@ pub fn sync_workspace(project_root: &Path, check_only: bool) -> Result<SyncRepor
             for (alias, spec) in map {
                 let source = spec.source(&manifest_path, alias)?;
                 if let Some(repo) = github_repo_of(&source) {
-                    by_repo.entry(repo.to_string()).or_default().push(DepOccurrence {
+                    by_repo.entry(repo.to_owned()).or_default().push(DepOccurrence {
                         file: item.rel_file.clone(),
                         section,
                         alias: alias.clone(),
@@ -169,14 +169,14 @@ pub fn sync_workspace(project_root: &Path, check_only: bool) -> Result<SyncRepor
         }) else {
             continue;
         };
-        let target_tag = github_tag_of(&winner.source).unwrap_or_default().to_string();
+        let target_tag = github_tag_of(&winner.source).unwrap_or_default().to_owned();
 
         let mut entries = Vec::new();
         for occ in &occs {
-            let current_tag = github_tag_of(&occ.source).unwrap_or_default().to_string();
+            let current_tag = github_tag_of(&occ.source).unwrap_or_default().to_owned();
             entries.push(MismatchEntry {
                 file: occ.file.clone(),
-                section: occ.section.to_string(),
+                section: occ.section.to_owned(),
                 alias: occ.alias.clone(),
                 current_tag: current_tag.clone(),
             });
@@ -210,7 +210,7 @@ fn load_all_manifests(project_root: &Path, diagnostics: &mut Vec<LintDiagnostic>
 
     let mut loaded = vec![LoadedManifest {
         dir: project_root.to_path_buf(),
-        rel_file: MANIFEST_FILENAME.to_string(),
+        rel_file: MANIFEST_FILENAME.to_owned(),
         manifest: root_manifest.clone(),
     }];
 
@@ -228,13 +228,13 @@ fn load_all_manifests(project_root: &Path, diagnostics: &mut Vec<LintDiagnostic>
             }
             if !matched_any {
                 diagnostics.push(LintDiagnostic {
-                    file: MANIFEST_FILENAME.to_string(),
-                    rule: "config/empty-workspace-glob".to_string(),
+                    file: MANIFEST_FILENAME.to_owned(),
+                    rule: "config/empty-workspace-glob".to_owned(),
                     severity: LintSeverity::Warning,
                     message: format!(
                         "`[workspace].members` pattern '{pattern}' matched no member directories containing `woof.toml`"
                     ),
-                    hint: Some("remove the stale glob or add a `woof.toml` in a matching folder".to_string()),
+                    hint: Some("remove the stale glob or add a `woof.toml` in a matching folder".to_owned()),
                 });
             }
         }
@@ -265,20 +265,20 @@ fn lint_single_manifest(
         {
             diagnostics.push(LintDiagnostic {
                 file: item.rel_file.clone(),
-                rule: "config/missing-path".to_string(),
+                rule: "config/missing-path".to_owned(),
                 severity: LintSeverity::Error,
                 message: format!("[package].entry '{entry}' does not exist on disk"),
-                hint: Some("create the entry file or update `[package].entry`".to_string()),
+                hint: Some("create the entry file or update `[package].entry`".to_owned()),
             });
         }
         for def in &pkg.definitions {
             if !item.dir.join(def).is_file() {
                 diagnostics.push(LintDiagnostic {
                     file: item.rel_file.clone(),
-                    rule: "config/missing-path".to_string(),
+                    rule: "config/missing-path".to_owned(),
                     severity: LintSeverity::Error,
                     message: format!("[package].definitions file '{def}' does not exist on disk"),
-                    hint: Some("create the `.d.luau` file or remove it from `definitions`".to_string()),
+                    hint: Some("create the `.d.luau` file or remove it from `definitions`".to_owned()),
                 });
             }
         }
@@ -298,7 +298,7 @@ fn lint_single_manifest(
             {
                 diagnostics.push(LintDiagnostic {
                     file: item.rel_file.clone(),
-                    rule: "config/missing-path".to_string(),
+                    rule: "config/missing-path".to_owned(),
                     severity: LintSeverity::Error,
                     message: format!("[{section}].{alias} path '{path}' does not exist on disk"),
                     hint: None,
@@ -316,12 +316,12 @@ fn lint_single_manifest(
             {
                 diagnostics.push(LintDiagnostic {
                     file: item.rel_file.clone(),
-                    rule: "config/target-mismatch".to_string(),
+                    rule: "config/target-mismatch".to_owned(),
                     severity: LintSeverity::Warning,
                     message: format!(
                         "package targets `{parent_target}` but [{section}].{alias} targets `{dep_target}`"
                     ),
-                    hint: Some("verify that this dependency is compatible with the package runtime".to_string()),
+                    hint: Some("verify that this dependency is compatible with the package runtime".to_owned()),
                 });
             }
 
@@ -348,29 +348,32 @@ fn lint_unpinned_hashes(
     match source {
         DependencySource::GithubSingleAsset { sha256: None, .. } | DependencySource::Url { sha256: None, .. } => {
             diagnostics.push(LintDiagnostic {
-                file: file.to_string(),
-                rule: "security/unpinned-hash".to_string(),
+                file: file.to_owned(),
+                rule: "security/unpinned-hash".to_owned(),
                 severity: LintSeverity::Warning,
                 message: format!("[{section}].{alias} omits an explicit `sha256` in `woof.toml`"),
                 hint: Some(
                     "pin `sha256 = \"...\"` in `woof.toml` or commit `woof.lock` and install with `--frozen`"
-                        .to_string(),
+                        .to_owned(),
                 ),
             });
         }
         DependencySource::GithubMultiAsset { assets, .. } if assets.values().any(Option::is_none) => {
             diagnostics.push(LintDiagnostic {
-                file: file.to_string(),
-                rule: "security/unpinned-hash".to_string(),
+                file: file.to_owned(),
+                rule: "security/unpinned-hash".to_owned(),
                 severity: LintSeverity::Warning,
                 message: format!("[{section}].{alias} has one or more assets without an explicit `sha256` digest"),
                 hint: Some(
                     "fill in every asset SHA-256 in `assets = { ... }` or enforce `woof.lock` with `--frozen`"
-                        .to_string(),
+                        .to_owned(),
                 ),
             });
         }
-        _ => {}
+        DependencySource::GithubSingleAsset { .. }
+        | DependencySource::GithubMultiAsset { .. }
+        | DependencySource::Url { .. }
+        | DependencySource::Path { .. } => {}
     }
 }
 
@@ -392,13 +395,13 @@ fn lint_cross_manifest_drift(occurrences: &[DepOccurrence], diagnostics: &mut Ve
                 .collect();
             diagnostics.push(LintDiagnostic {
                 file: occs[0].file.clone(),
-                rule: "drift/version".to_string(),
+                rule: "drift/version".to_owned(),
                 severity: LintSeverity::Error,
                 message: format!(
                     "github repository '{repo}' is pinned to multiple tags across workspace: {}",
                     detail.join(", ")
                 ),
-                hint: Some("run `woof sync` to align workspace members to one version".to_string()),
+                hint: Some("run `woof sync` to align workspace members to one version".to_owned()),
             });
         }
 
@@ -407,13 +410,13 @@ fn lint_cross_manifest_drift(occurrences: &[DepOccurrence], diagnostics: &mut Ve
             let names: Vec<&str> = aliases.into_iter().collect();
             diagnostics.push(LintDiagnostic {
                 file: occs[0].file.clone(),
-                rule: "drift/alias-inconsistent".to_string(),
+                rule: "drift/alias-inconsistent".to_owned(),
                 severity: LintSeverity::Warning,
                 message: format!(
                     "github repository '{repo}' is imported under multiple aliases across workspace: {}",
                     names.join(", ")
                 ),
-                hint: Some("use one consistent alias name across workspace members".to_string()),
+                hint: Some("use one consistent alias name across workspace members".to_owned()),
             });
         }
     }
@@ -442,28 +445,28 @@ fn lint_cross_manifest_drift(occurrences: &[DepOccurrence], diagnostics: &mut Ve
             let files: Vec<String> = occs.iter().map(|o| o.file.clone()).collect();
             diagnostics.push(LintDiagnostic {
                 file: occs[0].file.clone(),
-                rule: "drift/alias-conflict".to_string(),
+                rule: "drift/alias-conflict".to_owned(),
                 severity: LintSeverity::Error,
                 message: format!("alias '{alias}' points to different sources across manifests ({})", files.join(", ")),
-                hint: Some("align the dependency source or give distinct packages distinct aliases".to_string()),
+                hint: Some("align the dependency source or give distinct packages distinct aliases".to_owned()),
             });
         } else if distinct_specs.len() > 1 {
             let files: Vec<String> = occs.iter().map(|o| o.file.clone()).collect();
             diagnostics.push(LintDiagnostic {
                 file: occs[0].file.clone(),
-                rule: "drift/spec".to_string(),
+                rule: "drift/spec".to_owned(),
                 severity: LintSeverity::Error,
                 message: format!(
                     "alias '{alias}' has mismatched options (`subpath`/`sha256`/`kind`/`target`) across manifests ({})",
                     files.join(", ")
                 ),
-                hint: Some("keep dependency spec options identical across workspace members".to_string()),
+                hint: Some("keep dependency spec options identical across workspace members".to_owned()),
             });
         }
     }
 }
 
-fn github_repo_of(source: &DependencySource) -> Option<&str> {
+const fn github_repo_of(source: &DependencySource) -> Option<&str> {
     match source {
         DependencySource::GithubSingleAsset { repo, .. } | DependencySource::GithubMultiAsset { repo, .. } => {
             Some(repo.as_str())
@@ -472,7 +475,7 @@ fn github_repo_of(source: &DependencySource) -> Option<&str> {
     }
 }
 
-fn github_tag_of(source: &DependencySource) -> Option<&str> {
+const fn github_tag_of(source: &DependencySource) -> Option<&str> {
     match source {
         DependencySource::GithubSingleAsset { tag, .. } | DependencySource::GithubMultiAsset { tag, .. } => {
             Some(tag.as_str())

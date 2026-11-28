@@ -1,8 +1,8 @@
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a benchmark fails by panicking")]
 
 use std::fmt::Write as _;
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::Write as _;
 use std::path::Path;
 
 use criterion::{BatchSize, BenchmarkId, Criterion, black_box, criterion_group, criterion_main};
@@ -41,7 +41,7 @@ fn build_luau_zip(zip_path: &Path, file_count: usize) {
 
 fn bench_tree_hash(c: &mut Criterion) {
     let mut group = c.benchmark_group("hash_directory_tree");
-    for count in [10usize, 100, 300] {
+    for count in [10_usize, 100, 300] {
         let tmp = tempfile::tempdir().expect("tempdir");
         populate_luau_tree(tmp.path(), count);
         group.bench_with_input(BenchmarkId::from_parameter(count), &count, |b, _| {
@@ -54,7 +54,7 @@ fn bench_tree_hash(c: &mut Criterion) {
 fn bench_hashing_and_checksums(c: &mut Criterion) {
     let tmp = tempfile::tempdir().expect("tempdir");
     let file_1mb = tmp.path().join("payload.bin");
-    fs::write(&file_1mb, vec![0xABu8; 1024 * 1024]).expect("write 1MB");
+    fs::write(&file_1mb, vec![0xAB_u8; 1024 * 1024]).expect("write 1MB");
 
     c.bench_function("sha256_file_1mb", |b| {
         b.iter(|| sha256_file(black_box(&file_1mb)).expect("sha256"));
@@ -118,7 +118,7 @@ fn bench_lockfile_roundtrip(c: &mut Criterion) {
             dev: false,
             source: LockedSource::Github {
                 repo: format!("org/pkg-{i:02}"),
-                tag: "v1.0.0".to_string(),
+                tag: "v1.0.0".to_owned(),
                 asset: Some(format!("pkg-{i:02}.zip")),
                 assets: Vec::new(),
                 strip_prefix: false,
@@ -131,8 +131,8 @@ fn bench_lockfile_roundtrip(c: &mut Criterion) {
             tree_sha256: "fedcba9876543210".repeat(4),
             package_dir: None,
             alias_target: None,
-            subpath: Some("src".to_string()),
-            entry: Some("src/init.luau".to_string()),
+            subpath: Some("src".to_owned()),
+            entry: Some("src/init.luau".to_owned()),
             definitions: Vec::new(),
             dependencies: Vec::new(),
             dependency_aliases: std::collections::BTreeMap::new(),
