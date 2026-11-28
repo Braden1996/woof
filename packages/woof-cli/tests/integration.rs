@@ -12,7 +12,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use woof_core::emit::GRAPH_FILENAME;
 use woof_core::error::WoofError;
-use woof_core::link::{LinkMode, PACKAGES_DIR_NAME, is_reparse_or_symlink};
+use woof_core::link::{LinkMode, PACKAGES_DIR_NAME, is_reparse_or_symlink, materialize_tree};
 use woof_core::lockfile::{INSTALLED_LOCK_FILENAME, LOCKFILE_FILENAME, Lockfile};
 use woof_core::ops::{self, InitOptions, InstallOptions, LockOptions};
 use woof_core::{PackageKind, Store, TargetRuntime};
@@ -84,6 +84,182 @@ fn build_zip_bytes(files: &[(&str, &[u8])]) -> Vec<u8> {
         writer.write_all(data).expect("write zip entry");
     }
     writer.finish().expect("finish zip").into_inner()
+}
+
+fn write_archive_dependency(project: &Path, url: &str, sha256: &str, fields: &str) {
+    fs::write(
+        project.join("woof.toml"),
+        format!(
+            "[package]\nname = \"app\"\n\n[dependencies]\nlib = {{ url = \"{url}\", sha256 = \"{sha256}\"{fields} }}\n"
+        ),
+    )
+    .expect("write woof.toml");
+}
+
+#[tokio::test]
+async fn changing_strip_prefix_reextracts_cached_archive_in_both_directions() {
+    let project = tempfile::tempdir().expect("project dir");
+    let store_dir = tempfile::tempdir().expect("store dir");
+    let store = Store::open(store_dir.path().to_path_buf()).expect("open store");
+    let archive = build_zip_bytes(&[("lib-1.0.0/src/init.luau", b"return {}\n")]);
+    let sha = sha256_hex(&archive);
+    let server = MockHttpServer::start(BTreeMap::from([("/lib.zip".to_string(), archive)])).await;
+    let url = format!("{}/lib.zip", server.base_url);
+    let root = project.path();
+    let lock_path = root.join(LOCKFILE_FILENAME);
+    let wrapped = root.join("luau_packages/lib/lib-1.0.0/src/init.luau");
+    let stripped = root.join("luau_packages/lib/src/init.luau");
+
+    write_archive_dependency(root, &url, &sha, ", strip_prefix = false");
+    ops::install(root, &store, InstallOptions::default()).await.expect("install wrapped");
+    let wrapped_lock = Lockfile::load(&lock_path).expect("load wrapped lock");
+    assert!(wrapped.is_file());
+    assert!(!stripped.exists());
+    server.stop();
+
+    let offline = InstallOptions { offline: true, ..InstallOptions::default() };
+    write_archive_dependency(root, &url, &sha, ", strip_prefix = true");
+    ops::install(root, &store, offline).await.expect("install stripped from cached archive");
+    let stripped_lock = Lockfile::load(&lock_path).expect("load stripped lock");
+    assert_ne!(stripped_lock.packages[0].tree_sha256, wrapped_lock.packages[0].tree_sha256);
+    assert!(stripped.is_file());
+    assert!(!wrapped.exists());
+    ops::check(root, &store).await.expect("check stripped install");
+
+    write_archive_dependency(root, &url, &sha, ", strip_prefix = false");
+    ops::install(root, &store, offline).await.expect("restore wrapped layout from cached archive");
+    assert_eq!(Lockfile::load(&lock_path).expect("load restored lock"), wrapped_lock);
+    assert!(wrapped.is_file());
+    assert!(!stripped.exists());
+    ops::check(root, &store).await.expect("check restored wrapped install");
+}
+
+#[tokio::test]
+async fn frozen_install_rejects_strip_prefix_drift() {
+    let project = tempfile::tempdir().expect("project dir");
+    let store_dir = tempfile::tempdir().expect("store dir");
+    let store = Store::open(store_dir.path().to_path_buf()).expect("open store");
+    let archive = build_zip_bytes(&[("lib-1.0.0/src/init.luau", b"return {}\n")]);
+    let sha = sha256_hex(&archive);
+    let server = MockHttpServer::start(BTreeMap::from([("/lib.zip".to_string(), archive)])).await;
+    let url = format!("{}/lib.zip", server.base_url);
+    let root = project.path();
+    let lock_path = root.join(LOCKFILE_FILENAME);
+
+    write_archive_dependency(root, &url, &sha, ", strip_prefix = true");
+    ops::install(root, &store, InstallOptions::default()).await.expect("install stripped");
+    let lock = fs::read(&lock_path).expect("read stripped lock");
+    server.stop();
+
+    write_archive_dependency(root, &url, &sha, ", strip_prefix = false");
+    let options = InstallOptions { frozen: true, offline: true, ..InstallOptions::default() };
+    let err = ops::install(root, &store, options).await.expect_err("frozen install must reject drift");
+    assert!(matches!(err, WoofError::LockfileDrift(message) if message.contains("strip_prefix")));
+
+    let empty_store = Store::open(store_dir.path().join("empty")).expect("open empty store");
+    let err = ops::install(root, &empty_store, options).await.expect_err("drift takes precedence over a cache miss");
+    assert!(matches!(err, WoofError::LockfileDrift(message) if message.contains("strip_prefix")));
+
+    assert_eq!(fs::read(&lock_path).expect("read unchanged lock"), lock);
+    assert!(root.join("luau_packages/lib/src/init.luau").is_file());
+    assert!(!root.join("luau_packages/lib/lib-1.0.0").exists());
+}
+
+async fn assert_install_and_check_reject_package_path(
+    files: &[(&str, &[u8])],
+    fields: &str,
+    field: &str,
+    missing_path: &str,
+    expect_strip_hint: bool,
+) {
+    let project = tempfile::tempdir().expect("project dir");
+    let store_dir = tempfile::tempdir().expect("store dir");
+    let store = Store::open(store_dir.path().to_path_buf()).expect("open store");
+    let archive = build_zip_bytes(files);
+    let sha = sha256_hex(&archive);
+    let server = MockHttpServer::start(BTreeMap::from([("/lib.zip".to_string(), archive)])).await;
+    let root = project.path();
+    write_archive_dependency(root, &format!("{}/lib.zip", server.base_url), &sha, fields);
+
+    ops::lock(root, &store, LockOptions::default()).await.expect("cache and lock archive");
+    server.stop();
+    let run_woof = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_woof"))
+            .current_dir(root)
+            .arg("--store-dir")
+            .arg(store_dir.path())
+            .args(args)
+            .output()
+            .expect("run woof");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "woof {args:?} should fail");
+        assert!(stderr.contains(&format!("`{field}` path '{missing_path}'")), "{stderr}");
+        assert_eq!(stderr.contains("did you mean `strip_prefix = true`?"), expect_strip_hint, "{stderr}");
+    };
+
+    run_woof(&["install", "--offline"]);
+    assert!(!root.join(".luaurc").exists());
+    assert!(!root.join(PACKAGES_DIR_NAME).exists());
+
+    // Simulate an install created before path validation, with matching tree and receipt hashes.
+    let lock = Lockfile::load(&root.join(LOCKFILE_FILENAME)).expect("load lock");
+    let package = &lock.packages[0];
+    materialize_tree(
+        &store.tree_path(&package.tree_sha256),
+        &root.join(package.effective_package_dir()),
+        LinkMode::Copy,
+    )
+    .expect("recreate legacy install");
+    lock.write_installed(root).expect("write matching installed receipt");
+    run_woof(&["check"]);
+}
+
+#[tokio::test]
+async fn install_and_check_suggest_stripping_wrapper_for_missing_subpath() {
+    assert_install_and_check_reject_package_path(
+        &[("lib-1.0.0/src/init.luau", b"return {}\n")],
+        ", subpath = \"src\"",
+        "subpath",
+        "src",
+        true,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn install_and_check_reject_missing_definitions() {
+    assert_install_and_check_reject_package_path(
+        &[("lib-1.0.0/types/present.d.luau", b"declare present: number\n")],
+        ", definitions = [\"lib-1.0.0/types/present.d.luau\", \"types/present.d.luau\"]",
+        "definitions",
+        "types/present.d.luau",
+        true,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn install_and_check_reject_missing_dependency_entry() {
+    assert_install_and_check_reject_package_path(
+        &[("lib-1.0.0/src/init.luau", b"return {}\n")],
+        ", entry = \"src/init.luau\"",
+        "entry",
+        "src/init.luau",
+        true,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn install_and_check_reject_missing_upstream_entry() {
+    assert_install_and_check_reject_package_path(
+        &[("woof.toml", b"[package]\nname = \"lib\"\nentry = \"missing.luau\"\n"), ("src/init.luau", b"return {}\n")],
+        "",
+        "entry",
+        "missing.luau",
+        false,
+    )
+    .await;
 }
 
 #[tokio::test]

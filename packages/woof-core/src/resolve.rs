@@ -411,16 +411,24 @@ impl ResolverContext {
         prior_locked: Option<&LockedPackage>,
         strip_prefix: bool,
     ) -> Result<(Vec<LockedArtifact>, String, PathBuf)> {
-        // Fast path: if all requested blobs have expected hashes matching `prior_locked` AND
-        // the verified CAS tree is already present, skip downloading/re-extracting completely!
+        // Reuse the verified CAS tree when the artifacts and extraction settings match.
         if let Some(locked) = prior_locked {
+            let strip_prefix_matches = locked.source.strip_prefix() == Some(strip_prefix);
+            if self.frozen && !strip_prefix_matches {
+                return Err(WoofError::LockfileDrift(format!(
+                    "`strip_prefix` for '{}' changed to {strip_prefix} (run `woof install` without `--frozen`)",
+                    locked.alias
+                )));
+            }
+
             let all_match_locked = requests.len() == locked.artifacts.len()
                 && requests.iter().all(|req| {
                     req.expected_sha256.as_deref().is_some_and(|exp| {
                         locked.artifacts.iter().any(|a| a.filename == req.filename && a.sha256 == exp)
                     })
                 });
-            if all_match_locked
+            if strip_prefix_matches
+                && all_match_locked
                 && let Some(verified_tree) = self.fetcher.store().get_verified_tree(&locked.tree_sha256)?
             {
                 return Ok((locked.artifacts.clone(), locked.tree_sha256.clone(), verified_tree));

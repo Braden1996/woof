@@ -133,6 +133,15 @@ pub enum LockedSource {
     },
 }
 
+impl LockedSource {
+    pub(crate) fn strip_prefix(&self) -> Option<bool> {
+        match self {
+            Self::Github { strip_prefix, .. } | Self::Url { strip_prefix, .. } => Some(*strip_prefix),
+            Self::Path { .. } => None,
+        }
+    }
+}
+
 /// A single cryptographically pinned remote artifact.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LockedArtifact {

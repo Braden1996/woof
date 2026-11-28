@@ -1,3 +1,4 @@
+use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -7,7 +8,7 @@ use crate::fetch::Fetcher;
 use crate::hash::hash_directory_tree;
 use crate::link::{LinkMode, PACKAGES_DIR_NAME, materialize_project, safe_remove_dir_all};
 use crate::lint::{LintReport, SyncReport, lint_workspace, sync_workspace};
-use crate::lockfile::{INSTALLED_LOCK_FILENAME, LOCKFILE_FILENAME, Lockfile};
+use crate::lockfile::{INSTALLED_LOCK_FILENAME, LOCKFILE_FILENAME, LockedPackage, Lockfile};
 use crate::manifest::{MANIFEST_FILENAME, Manifest, PackageKind, TargetRuntime};
 use crate::resolve::{ResolveOptions, resolve_project};
 use crate::store::{PruneReport, Store};
@@ -120,6 +121,10 @@ pub async fn install(project_root: &Path, store: &Store, options: InstallOptions
     )
     .await?;
 
+    for package in &resolution.packages {
+        validate_package_paths(&package.locked, &package.source_tree_dir)?;
+    }
+
     if options.dry_run {
         let preview_materialized: Vec<crate::link::MaterializedPackage> = resolution
             .packages
@@ -144,14 +149,21 @@ pub async fn install(project_root: &Path, store: &Store, options: InstallOptions
     // Preserve previously managed aliases before replacing `luau_packages/`.
     let previously_managed = read_previously_managed_aliases(project_root);
 
+    // Materialize `luau_packages/` from verified CAS trees and local paths.
+    let materialized = materialize_project(project_root, &resolution.packages, options.link_mode)?;
+    for package in &materialized {
+        if package.resolved.is_local_path && !package.resolved.locked.direct && options.link_mode != LinkMode::Copy {
+            // Transitive local links use the already validated source directory directly.
+            continue;
+        }
+        validate_package_paths(&package.resolved.locked, &project_root.join(&package.package_rel_dir))?;
+    }
+
     // Write lockfile unless `--frozen`.
     if !options.frozen {
         let lock_path = project_root.join(LOCKFILE_FILENAME);
         resolution.lockfile.write(&lock_path)?;
     }
-
-    // Materialize `luau_packages/` from verified CAS trees and local paths.
-    let materialized = materialize_project(project_root, &resolution.packages, options.link_mode)?;
 
     // Stamp `luau_packages/.woof.lock` (exact canonical copy of `woof.lock`) and sync `.luaurc`.
     resolution.lockfile.write_installed(project_root)?;
@@ -214,6 +226,9 @@ pub async fn check(project_root: &Path, store: &Store) -> Result<CheckReport> {
 
         // Canonicalize the link target so we hash the actual files through junctions/symlinks safely.
         let actual_root = fs::canonicalize(&installed_dir).unwrap_or(installed_dir);
+        if let Err(err) = validate_package_paths(locked, &actual_root) {
+            errors.push(err.to_string());
+        }
         match hash_directory_tree(&actual_root) {
             Ok(actual_tree_sha) => {
                 if actual_tree_sha != locked.tree_sha256 {
@@ -234,6 +249,51 @@ pub async fn check(project_root: &Path, store: &Store) -> Result<CheckReport> {
     }
 
     Ok(CheckReport { verified_packages: lockfile.packages.len() })
+}
+
+fn validate_package_paths(package: &LockedPackage, root: &Path) -> Result<()> {
+    let paths = package
+        .subpath
+        .iter()
+        .map(|path| ("subpath", path))
+        .chain(package.entry.iter().map(|path| ("entry", path)))
+        .chain(package.definitions.iter().map(|path| ("definitions", path)));
+    let mut paths = paths.peekable();
+    if paths.peek().is_none() {
+        return Ok(());
+    }
+
+    let root = fs::canonicalize(root).map_err(|err| WoofError::io(root, err))?;
+    for (field, path) in paths {
+        let is_expected_type = if field == "subpath" { Path::is_dir as fn(&Path) -> bool } else { Path::is_file };
+        let exists_inside_root = |candidate: &Path| {
+            fs::canonicalize(candidate).is_ok_and(|target| target.starts_with(&root) && is_expected_type(&target))
+        };
+        if exists_inside_root(&root.join(path)) {
+            continue;
+        }
+
+        let expected_type = if field == "subpath" { "directory" } else { "file" };
+        let mut message = format!(
+            "dependency '{}' `{field}` path '{path}' must refer to an existing {expected_type} inside the package tree",
+            package.alias
+        );
+        if package.source.strip_prefix() == Some(false)
+            && let Some(wrapper) = single_top_level_dir(&root)
+            && exists_inside_root(&wrapper.join(path))
+        {
+            let wrapper = wrapper.file_name().unwrap_or_default().to_string_lossy();
+            let _ = write!(message, " (found '{wrapper}/{path}', did you mean `strip_prefix = true`?)");
+        }
+        return Err(WoofError::InvalidOperation(message));
+    }
+    Ok(())
+}
+
+fn single_top_level_dir(root: &Path) -> Option<PathBuf> {
+    let mut entries = fs::read_dir(root).ok()?;
+    let first = entries.next()?.ok()?;
+    (entries.next().is_none() && first.file_type().ok()?.is_dir()).then(|| first.path())
 }
 
 /// Safely remove `luau_packages/` (junction-safe) and prune `woof`-managed aliases from `.luaurc`.
