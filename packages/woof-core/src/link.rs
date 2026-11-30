@@ -220,6 +220,7 @@ pub fn materialize_project(
 
     // Map package ID -> materialized directory inside `.woof/pkgs/` (or local source dir).
     let mut id_to_target_dir: BTreeMap<String, PathBuf> = BTreeMap::new();
+    let mut transitive_local_slots = Vec::new();
 
     // Pass 1: materialize every package into `.woof/pkgs/<slot>` (or prepare local path target).
     for pkg in packages {
@@ -234,6 +235,11 @@ pub fn materialize_project(
             } else {
                 // For local path deps in Auto/Hardlink mode, point junctions directly to the local
                 // source directory (safe_remove_dir_all guarantees we never touch the target!).
+                // A transitive-only package has no top-level link; its virtual slot is
+                // the path recorded in the lockfile.
+                if !pkg.locked.direct {
+                    transitive_local_slots.push((&pkg.source_tree_dir, slot_dir));
+                }
                 id_to_target_dir.insert(pkg.locked.id.clone(), pkg.source_tree_dir.clone());
             }
         } else if pkg.locked.uses_nested_wrapper() {
@@ -245,6 +251,21 @@ pub fn materialize_project(
         } else {
             materialize_tree(&pkg.source_tree_dir, &slot_dir, mode)?;
             id_to_target_dir.insert(pkg.locked.id.clone(), slot_dir);
+        }
+    }
+
+    // Install these links only after all tree writes, so a colliding slot can
+    // never cause a later tree materialization to write through to a local source.
+    for (source_dir, slot_dir) in transitive_local_slots {
+        match fs::symlink_metadata(&slot_dir) {
+            Ok(_) => {
+                return Err(WoofError::InvalidOperation(format!(
+                    "cannot link transitive local package: virtual slot '{}' is already occupied",
+                    slot_dir.display()
+                )));
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => create_dir_link(source_dir, &slot_dir)?,
+            Err(err) => return Err(WoofError::io(&slot_dir, err)),
         }
     }
 
