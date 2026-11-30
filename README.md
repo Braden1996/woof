@@ -50,7 +50,7 @@ Prebuilt binaries are published on [GitHub Releases](https://github.com/Braden19
 Linux and macOS:
 
 ```sh
-curl -fsSL https://github.com/Braden1996/woof/releases/download/v0.3.2/install.sh | sh
+curl -fsSL https://github.com/Braden1996/woof/releases/download/v0.3.3/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 woof --version
 ```
@@ -58,7 +58,7 @@ woof --version
 Windows (PowerShell):
 
 ```powershell
-irm https://github.com/Braden1996/woof/releases/download/v0.3.2/install.ps1 | iex
+irm https://github.com/Braden1996/woof/releases/download/v0.3.3/install.ps1 | iex
 $env:Path = "$env:LOCALAPPDATA\woof\bin;$env:Path"
 woof --version
 ```
