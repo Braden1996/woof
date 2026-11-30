@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -146,6 +146,16 @@ fn normalize_windows_junction_target(target: &Path) -> Result<PathBuf> {
 
 /// Copy or hardlink all files from `src_tree` into `dest_dir`.
 pub fn materialize_tree(src_tree: &Path, dest_dir: &Path, mode: LinkMode) -> Result<()> {
+    transfer_tree(src_tree, dest_dir, mode, false)
+}
+
+// The source-tree filter is correct for raw package files, but a completed virtual slot
+// contains Woof's generated nested dependencies and must be copied as a whole.
+fn copy_materialized_tree(src_tree: &Path, dest_dir: &Path) -> Result<()> {
+    transfer_tree(src_tree, dest_dir, LinkMode::Copy, true)
+}
+
+fn transfer_tree(src_tree: &Path, dest_dir: &Path, mode: LinkMode, include_nested_packages: bool) -> Result<()> {
     fs::create_dir_all(dest_dir).map_err(|e| WoofError::io(dest_dir, e))?;
 
     for entry_res in WalkDir::new(src_tree).follow_links(false) {
@@ -162,7 +172,10 @@ pub fn materialize_tree(src_tree: &Path, dest_dir: &Path, mode: LinkMode) -> Res
             .map_err(|e| WoofError::io(src_path, std::io::Error::other(e.to_string())))?;
 
         // Never copy nested .git or nested luau_packages from local source packages.
-        if rel.components().any(|c| c.as_os_str() == ".git" || c.as_os_str() == PACKAGES_DIR_NAME) {
+        if rel
+            .components()
+            .any(|c| c.as_os_str() == ".git" || (!include_nested_packages && c.as_os_str() == PACKAGES_DIR_NAME))
+        {
             continue;
         }
 
@@ -252,7 +265,7 @@ pub fn materialize_project(
                 ))
             })?;
             if mode == LinkMode::Copy {
-                materialize_tree(target_dir, &top_link, LinkMode::Copy)?;
+                copy_materialized_tree(target_dir, &top_link)?;
             } else {
                 create_dir_link(target_dir, &top_link)?;
             }
@@ -273,10 +286,12 @@ fn wire_nested_deps(
 ) -> Result<()> {
     let id_to_pkg: BTreeMap<&str, &ResolvedPackage> = packages.iter().map(|p| (p.locked.id.as_str(), p)).collect();
 
-    for pkg in packages {
-        if !pkg.locked.uses_nested_wrapper() {
-            continue;
-        }
+    let wrappers = if mode == LinkMode::Copy {
+        child_first_wrappers(&id_to_pkg)?
+    } else {
+        packages.iter().filter(|pkg| pkg.locked.uses_nested_wrapper()).collect()
+    };
+    for pkg in wrappers {
         let Some(parent_slot_dir) = id_to_target_dir.get(&pkg.locked.id) else {
             continue;
         };
@@ -301,7 +316,7 @@ fn wire_nested_deps(
             if let (Some(child_pkg), Some(child_target)) = (id_to_pkg.get(dep_id), id_to_target_dir.get(dep_id)) {
                 let link_dst = nested_dir.join(&dep_alias);
                 if mode == LinkMode::Copy {
-                    materialize_tree(child_target, &link_dst, LinkMode::Copy)?;
+                    copy_materialized_tree(child_target, &link_dst)?;
                 } else {
                     create_dir_link(child_target, &link_dst)?;
                 }
@@ -330,6 +345,48 @@ fn wire_nested_deps(
         }
     }
     Ok(())
+}
+
+// A link can point to a child that will be wired later. A physical copy cannot.
+// Order wrappers bottom-up; raw, non-wrapper children already exist after pass 1.
+fn child_first_wrappers<'a>(id_to_pkg: &BTreeMap<&'a str, &'a ResolvedPackage>) -> Result<Vec<&'a ResolvedPackage>> {
+    let mut remaining = BTreeMap::new();
+    let mut parents = BTreeMap::<&str, Vec<&str>>::new();
+    let mut ready = BTreeSet::new();
+    for (&id, &pkg) in id_to_pkg {
+        if !pkg.locked.uses_nested_wrapper() {
+            continue;
+        }
+        let mut count = 0_usize;
+        for child in &pkg.locked.dependencies {
+            if id_to_pkg.get(child.as_str()).is_some_and(|p| p.locked.uses_nested_wrapper()) {
+                count += 1;
+                parents.entry(child.as_str()).or_default().push(id);
+            }
+        }
+        remaining.insert(id, count);
+        if count == 0 {
+            ready.insert(id);
+        }
+    }
+
+    let mut ordered = Vec::with_capacity(remaining.len());
+    while let Some(id) = ready.pop_first() {
+        ordered.push(id_to_pkg[id]);
+        for parent in parents.get(id).into_iter().flatten() {
+            if let Some(count) = remaining.get_mut(parent) {
+                *count -= 1;
+                if *count == 0 {
+                    ready.insert(parent);
+                }
+            }
+        }
+    }
+
+    if ordered.len() != remaining.len() {
+        return Err(WoofError::InvalidOperation("cannot copy cyclic package wrappers".to_owned()));
+    }
+    Ok(ordered)
 }
 
 pub(crate) fn sanitize_slot_name(alias: &str) -> String {
