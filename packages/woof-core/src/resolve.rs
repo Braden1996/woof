@@ -421,17 +421,40 @@ impl ResolverContext {
                 )));
             }
 
-            let all_match_locked = requests.len() == locked.artifacts.len()
-                && requests.iter().all(|req| {
-                    req.expected_sha256.as_deref().is_some_and(|exp| {
-                        locked.artifacts.iter().any(|a| a.filename == req.filename && a.sha256 == exp)
-                    })
-                });
+            // Cache identity is content-based; a requested URL is lockfile metadata.
+            // Check frozen provenance before touching the cache so cache warmth cannot
+            // hide drift or change the diagnostic.
+            if self.frozen {
+                for req in &requests {
+                    if let Some(prior) = locked.artifacts.iter().find(|artifact| artifact.filename == req.filename)
+                        && prior.url != req.url
+                    {
+                        return Err(WoofError::LockfileDrift(format!(
+                            "artifact URL for '{}' changed (run `woof install` without `--frozen`)",
+                            req.filename
+                        )));
+                    }
+                }
+            }
+
             if strip_prefix_matches
-                && all_match_locked
+                && requests.len() == locked.artifacts.len()
+                && let Some(artifacts) = requests
+                    .iter()
+                    .map(|req| {
+                        let expected = req.expected_sha256.as_deref()?;
+                        let prior =
+                            locked.artifacts.iter().find(|a| a.filename == req.filename && a.sha256 == expected)?;
+                        Some(LockedArtifact {
+                            filename: req.filename.clone(),
+                            url: req.url.clone(),
+                            sha256: prior.sha256.clone(),
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()
                 && let Some(verified_tree) = self.fetcher.store().get_verified_tree(&locked.tree_sha256)?
             {
-                return Ok((locked.artifacts.clone(), locked.tree_sha256.clone(), verified_tree));
+                return Ok((artifacts, locked.tree_sha256.clone(), verified_tree));
             }
         }
 

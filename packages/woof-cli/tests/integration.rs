@@ -101,6 +101,61 @@ fn write_archive_dependency(project: &Path, url: &str, sha256: &str, fields: &st
 }
 
 #[tokio::test]
+async fn github_mirror_drift_is_independent_of_cache_warmth() {
+    let project = tempfile::tempdir().expect("project dir");
+    let store_dir = tempfile::tempdir().expect("store dir");
+    let store = Store::open(store_dir.path().join("warm")).expect("open warm store");
+    let root = project.path();
+    let lock_path = root.join(LOCKFILE_FILENAME);
+    let source = tempfile::tempdir().expect("source dir");
+    let old_base = format!("file://{}", source.path().to_string_lossy().replace('\\', "/"));
+    let asset = "org/lib/releases/download/v1/lib.zip";
+    let local_archive = source.path().join(asset);
+    fs::create_dir_all(local_archive.parent().expect("archive parent")).expect("create release directory");
+    let archive = build_zip_bytes(&[("src/init.luau", b"return {}\n")]);
+    let sha = sha256_hex(&archive);
+    fs::write(local_archive, archive).expect("write local archive");
+    let write_manifest = |base: &str| {
+        fs::write(
+            root.join("woof.toml"),
+            format!(
+                "[package]\nname = \"app\"\n[dependencies]\nlib = {{ github = \"org/lib\", tag = \"v1\", asset = \"lib.zip\", sha256 = \"{sha}\", github_base_url = \"{base}\" }}\n"
+            ),
+        )
+        .expect("write release manifest");
+    };
+
+    write_manifest(&old_base);
+    ops::install(root, &store, InstallOptions::default()).await.expect("install original release");
+    let original_bytes = fs::read(&lock_path).expect("read original lock");
+    let original = Lockfile::load(&lock_path).expect("load original lock");
+    let offline = InstallOptions { offline: true, ..InstallOptions::default() };
+    let frozen = InstallOptions { frozen: true, ..offline };
+
+    // A moved mirror must be detected even though no new bytes are needed and
+    // a verified CAS tree is available. No network request is permitted.
+    let new_base = "https://mirror.example.invalid";
+    write_manifest(new_base);
+    let blob_only = Store::open(store_dir.path().join("blob-only")).expect("open second store");
+    let cached_blob = blob_only.blob_path(&sha);
+    fs::create_dir_all(cached_blob.parent().expect("blob parent")).expect("create blob parent");
+    fs::copy(store.blob_path(&sha), &cached_blob).expect("seed blob-only cache");
+    let empty = Store::open(store_dir.path().join("empty")).expect("open empty store");
+    for cache in [&store, &blob_only, &empty] {
+        let err = ops::install(root, cache, frozen).await.expect_err("frozen must reject mirror drift");
+        assert!(matches!(err, WoofError::LockfileDrift(message) if message.contains("artifact URL")));
+        assert_eq!(fs::read(&lock_path).expect("read preserved lock"), original_bytes);
+    }
+
+    ops::install(root, &store, offline).await.expect("update mirror without downloading");
+    let updated = Lockfile::load(&lock_path).expect("load updated lock");
+    assert_eq!(updated.packages[0].artifacts[0].url, format!("{new_base}/{asset}"));
+    assert_eq!(updated.packages[0].tree_sha256, original.packages[0].tree_sha256);
+    assert_eq!(updated.packages[0].artifacts[0].sha256, original.packages[0].artifacts[0].sha256);
+    ops::install(root, &store, frozen).await.expect("frozen now accepts the updated mirror");
+}
+
+#[tokio::test]
 async fn changing_strip_prefix_reextracts_cached_archive_in_both_directions() {
     let project = tempfile::tempdir().expect("project dir");
     let store_dir = tempfile::tempdir().expect("store dir");
