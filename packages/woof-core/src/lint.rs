@@ -123,7 +123,7 @@ pub fn lint_workspace(project_root: &Path) -> Result<LintReport> {
 
 /// Syncpack-style version alignment across all workspace `woof.toml` files.
 ///
-/// Groups GitHub release dependencies by `owner/repo`. When a repository is pinned to multiple
+/// Groups GitHub release dependencies by base URL and `owner/repo`. When a repository is pinned to multiple
 /// tags across workspace manifests, picks the highest version tag (with its matching `asset`,
 /// `assets`, and `sha256`) and either reports the mismatch (`check_only = true`) or rewrites
 /// out-of-date manifests in place while preserving comments (`check_only = false`).
@@ -131,7 +131,7 @@ pub fn sync_workspace(project_root: &Path, check_only: bool) -> Result<SyncRepor
     let mut ignored = Vec::new();
     let loaded = load_all_manifests(project_root, &mut ignored)?;
 
-    let mut by_repo: BTreeMap<String, Vec<DepOccurrence>> = BTreeMap::new();
+    let mut by_repo: BTreeMap<(String, String), Vec<DepOccurrence>> = BTreeMap::new();
     for item in &loaded {
         let manifest_path = item.dir.join(MANIFEST_FILENAME);
         for (section, map) in
@@ -139,8 +139,8 @@ pub fn sync_workspace(project_root: &Path, check_only: bool) -> Result<SyncRepor
         {
             for (alias, spec) in map {
                 let source = spec.source(&manifest_path, alias)?;
-                if let Some(repo) = github_repo_of(&source) {
-                    by_repo.entry(repo.to_owned()).or_default().push(DepOccurrence {
+                if let Some((base_url, repo)) = github_coordinate(&source) {
+                    by_repo.entry((base_url.to_owned(), repo.to_owned())).or_default().push(DepOccurrence {
                         file: item.rel_file.clone(),
                         section,
                         alias: alias.clone(),
@@ -155,7 +155,7 @@ pub fn sync_workspace(project_root: &Path, check_only: bool) -> Result<SyncRepor
     let mut mismatches = Vec::new();
     let mut edits_by_file: BTreeMap<String, Vec<(&'static str, String, DependencySpec)>> = BTreeMap::new();
 
-    for (repo, occs) in by_repo {
+    for ((base_url, repo), occs) in by_repo {
         let tags: BTreeSet<&str> = occs.iter().filter_map(|o| github_tag_of(&o.source)).collect();
         if tags.len() <= 1 {
             continue;
@@ -189,7 +189,7 @@ pub fn sync_workspace(project_root: &Path, check_only: bool) -> Result<SyncRepor
             }
         }
 
-        mismatches.push(VersionMismatch { repo, target_tag, entries });
+        mismatches.push(VersionMismatch { repo: github_label(&base_url, &repo), target_tag, entries });
     }
 
     let mut updated_files = Vec::new();
@@ -379,14 +379,15 @@ fn lint_unpinned_hashes(
 
 fn lint_cross_manifest_drift(occurrences: &[DepOccurrence], diagnostics: &mut Vec<LintDiagnostic>) {
     // 1. Check same GitHub repo pinned to different tags or inconsistent aliases.
-    let mut by_repo: BTreeMap<&str, Vec<&DepOccurrence>> = BTreeMap::new();
+    let mut by_repo: BTreeMap<(&str, &str), Vec<&DepOccurrence>> = BTreeMap::new();
     for occ in occurrences {
-        if let Some(repo) = github_repo_of(&occ.source) {
-            by_repo.entry(repo).or_default().push(occ);
+        if let Some(coordinate) = github_coordinate(&occ.source) {
+            by_repo.entry(coordinate).or_default().push(occ);
         }
     }
 
-    for (repo, occs) in by_repo {
+    for ((base_url, repo), occs) in by_repo {
+        let repo = github_label(base_url, repo);
         let tags: BTreeSet<&str> = occs.iter().filter_map(|o| github_tag_of(&o.source)).collect();
         if tags.len() > 1 {
             let detail: Vec<String> = occs
@@ -466,13 +467,16 @@ fn lint_cross_manifest_drift(occurrences: &[DepOccurrence], diagnostics: &mut Ve
     }
 }
 
-const fn github_repo_of(source: &DependencySource) -> Option<&str> {
+const fn github_coordinate(source: &DependencySource) -> Option<(&str, &str)> {
     match source {
-        DependencySource::GithubSingleAsset { repo, .. } | DependencySource::GithubMultiAsset { repo, .. } => {
-            Some(repo.as_str())
-        }
+        DependencySource::GithubSingleAsset { repo, base_url, .. }
+        | DependencySource::GithubMultiAsset { repo, base_url, .. } => Some((base_url.as_str(), repo.as_str())),
         DependencySource::Url { .. } | DependencySource::Path { .. } => None,
     }
+}
+
+fn github_label(base_url: &str, repo: &str) -> String {
+    if base_url == "https://github.com" { repo.to_owned() } else { format!("{base_url}/{repo}") }
 }
 
 const fn github_tag_of(source: &DependencySource) -> Option<&str> {
@@ -484,8 +488,9 @@ const fn github_tag_of(source: &DependencySource) -> Option<&str> {
     }
 }
 
-fn canonical_source_key(source: &DependencySource) -> String {
-    match source {
+fn canonical_source_key(source: &DependencySource) -> (Option<&str>, String) {
+    let base_url = github_coordinate(source).map(|(base_url, _)| base_url);
+    let location = match source {
         DependencySource::GithubSingleAsset { repo, tag, asset, .. } => {
             format!("github:{repo}@{tag}:{asset}")
         }
@@ -495,7 +500,8 @@ fn canonical_source_key(source: &DependencySource) -> String {
         }
         DependencySource::Url { url, .. } => format!("url:{url}"),
         DependencySource::Path { path } => format!("path:{path}"),
-    }
+    };
+    (base_url, location)
 }
 
 /// Prefer semantic version tags to other tags and compare them by precedence.
