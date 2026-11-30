@@ -827,3 +827,62 @@ fn invalid_alias_configuration_does_not_replace_existing_install() {
         "return 2\n"
     );
 }
+
+fn assert_frozen_receipt(preserve_formatting: bool) {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project = tmp.path().join("project");
+    let dep = project.join("dep");
+    fs::create_dir_all(&dep).expect("create dependency");
+    let source_path = dep.join("init.luau");
+    fs::write(&source_path, "return 1\n").expect("write dependency");
+    fs::write(project.join("woof.toml"), "[package]\nname = 'app'\n[dependencies]\nlib = { path = 'dep' }\n")
+        .expect("write manifest");
+    let store = tmp.path().join("store");
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_woof"))
+            .arg("--manifest-dir")
+            .arg(&project)
+            .arg("--store-dir")
+            .arg(&store)
+            .args(args)
+            .output()
+            .expect("run woof")
+    };
+    let successful = |args: &[&str]| {
+        let out = run(args);
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    successful(&["install", "--offline", "--link-mode", "copy"]);
+    let root_lock = project.join(LOCKFILE_FILENAME);
+    let receipt = project.join(PACKAGES_DIR_NAME).join(INSTALLED_LOCK_FILENAME);
+    let installed = project.join(PACKAGES_DIR_NAME).join("lib/init.luau");
+    let mut expected = fs::read(&root_lock).expect("read canonical root lock");
+    if preserve_formatting {
+        expected.extend_from_slice(b"\n# Keep this comment verbatim.\n");
+        fs::write(&root_lock, &expected).expect("write non-canonical root lock");
+    }
+
+    let frozen = ["install", "--offline", "--frozen", "--link-mode", "copy"];
+    successful(&frozen);
+    assert_eq!(fs::read(&root_lock).expect("read unchanged root lock"), expected);
+    assert_eq!(fs::read(&receipt).expect("read installed receipt"), expected);
+    successful(&["check"]);
+
+    fs::write(source_path, "return 2\n").expect("change local dependency");
+    let failure = run(&frozen);
+    assert!(!failure.status.success(), "frozen install accepted changed dependency");
+    assert!(String::from_utf8_lossy(&failure.stderr).contains("woof.lock"));
+    assert_eq!(fs::read(&root_lock).expect("read root lock after rejection"), expected);
+    assert_eq!(fs::read(&receipt).expect("read preserved receipt"), expected);
+    assert_eq!(fs::read_to_string(installed).expect("read preserved installation"), "return 1\n");
+}
+
+#[test]
+fn frozen_install_stamps_canonical_lock_verbatim() {
+    assert_frozen_receipt(false);
+}
+
+#[test]
+fn frozen_install_stamps_noncanonical_lock_verbatim() {
+    assert_frozen_receipt(true);
+}

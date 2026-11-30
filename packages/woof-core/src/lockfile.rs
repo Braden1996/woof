@@ -170,6 +170,10 @@ impl Lockfile {
 
     /// Load a lockfile from disk.
     pub fn load(path: &Path) -> Result<Self> {
+        Self::load_with_text(path).map(|(lockfile, _)| lockfile)
+    }
+
+    pub(crate) fn load_with_text(path: &Path) -> Result<(Self, String)> {
         if !path.is_file() {
             return Err(WoofError::LockfileMissing(path.to_path_buf()));
         }
@@ -184,7 +188,7 @@ impl Lockfile {
         }
         // Canonicalize order in memory for deterministic comparisons.
         lock = Self::new(lock.packages);
-        Ok(lock)
+        Ok((lock, raw))
     }
 
     /// Render the lockfile in deterministic canonical TOML format.
@@ -194,9 +198,12 @@ impl Lockfile {
         Ok(format!("{LOCKFILE_HEADER}{body}"))
     }
 
-    /// Atomically write the canonical lockfile to disk.
+    /// Write the canonical lockfile to disk.
     pub fn write(&self, path: &Path) -> Result<()> {
-        let rendered = self.to_canonical_toml()?;
+        Self::write_text(path, &self.to_canonical_toml()?)
+    }
+
+    fn write_text(path: &Path, rendered: &str) -> Result<()> {
         if let Ok(existing) = fs::read_to_string(path)
             && existing == rendered
         {
@@ -252,5 +259,9 @@ impl Lockfile {
         let path = Self::installed_lock_path(project_root);
         self.write(&path)?;
         Ok(path)
+    }
+
+    pub(crate) fn write_installed_text(project_root: &Path, text: &str) -> Result<()> {
+        Self::write_text(&Self::installed_lock_path(project_root), text)
     }
 }

@@ -41,13 +41,26 @@ pub async fn resolve_project(
     fetcher: &Fetcher,
     options: ResolveOptions,
 ) -> Result<ResolutionResult> {
+    resolve_project_with_lock_text(project_root, root_manifest, fetcher, options)
+        .await
+        .map(|(resolution, _)| resolution)
+}
+
+pub(crate) async fn resolve_project_with_lock_text(
+    project_root: &Path,
+    root_manifest: &Manifest,
+    fetcher: &Fetcher,
+    options: ResolveOptions,
+) -> Result<(ResolutionResult, Option<String>)> {
     let lock_path = project_root.join(LOCKFILE_FILENAME);
-    let existing_lock = if options.frozen || lock_path.is_file() { Some(Lockfile::load(&lock_path)?) } else { None };
+    let existing =
+        if options.frozen || lock_path.is_file() { Some(Lockfile::load_with_text(&lock_path)?) } else { None };
+    let existing_lock = existing.as_ref().map(|(lock, _)| lock);
 
     let mut ctx = ResolverContext {
         project_root: project_root.to_path_buf(),
         fetcher: fetcher.clone(),
-        existing_lock: existing_lock.clone(),
+        existing_lock: existing_lock.cloned(),
         frozen: options.frozen,
         max_concurrency: options.max_concurrency.unwrap_or(DEFAULT_MAX_CONCURRENCY),
         resolved_by_id: BTreeMap::new(),
@@ -94,7 +107,7 @@ pub async fn resolve_project(
     let new_lockfile = Lockfile::new(locked_pkgs);
 
     if options.frozen
-        && let Some(expected_lock) = &existing_lock
+        && let Some(expected_lock) = existing_lock
         && *expected_lock != new_lockfile
     {
         return Err(WoofError::LockfileDrift(
@@ -103,7 +116,8 @@ pub async fn resolve_project(
         ));
     }
 
-    Ok(ResolutionResult { packages, lockfile: new_lockfile })
+    let frozen_lock_text = existing.filter(|_| options.frozen).map(|(_, text)| text);
+    Ok((ResolutionResult { packages, lockfile: new_lockfile }, frozen_lock_text))
 }
 
 struct ResolverContext {
