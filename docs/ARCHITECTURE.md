@@ -106,7 +106,8 @@ wow-types = { github = "Braden1996/wow-forever-luau-types", tag = "v0.6.0", kind
 # shared = { path = "packages/shared" }
 
 [dev-dependencies]
-# Installed alongside dependencies; flagged `dev = true` in graph & lockfile
+# Installed alongside dependencies. Packages reachable only via dev dependencies
+# are flagged `dev = true` in the graph and lockfile.
 ```
 
 #### Dependency Source Types

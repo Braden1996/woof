@@ -81,6 +81,7 @@ pub async fn resolve_project(
         ctx.resolve_edge(&base_dir, &alias, &spec, true, is_dev, &mut stack).await?;
     }
 
+    mark_runtime_dependency_closure(&mut ctx.resolved_by_id);
     let mut packages: Vec<ResolvedPackage> = ctx.resolved_by_id.into_values().collect();
     for pkg in &mut packages {
         pkg.locked.package_dir = None;
@@ -464,6 +465,24 @@ impl ResolverContext {
         }
 
         Ok((artifacts, tree_sha256, tree_dir))
+    }
+}
+
+// The DFS can discover a shared package under a dev edge before a later
+// runtime edge reaches it. A memoized visit promotes the node but doesn't
+// revisit its children. Apply runtime reachability once the graph is complete.
+fn mark_runtime_dependency_closure(packages: &mut BTreeMap<String, ResolvedPackage>) {
+    let mut pending: Vec<_> =
+        packages.values().filter(|pkg| pkg.locked.direct && !pkg.locked.dev).map(|pkg| pkg.locked.id.clone()).collect();
+    let mut visited = BTreeSet::new();
+
+    while let Some(id) = pending.pop() {
+        if let Some(pkg) = packages.get_mut(&id)
+            && visited.insert(id)
+        {
+            pkg.locked.dev = false;
+            pending.extend(pkg.locked.dependencies.iter().cloned());
+        }
     }
 }
 
