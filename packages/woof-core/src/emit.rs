@@ -157,6 +157,28 @@ pub fn sync_luaurc(
     new_aliases: &BTreeMap<String, String>,
     previously_managed: &[String],
 ) -> Result<Option<PathBuf>> {
+    prepare_luaurc(project_root, config, new_aliases, previously_managed)?.map(PreparedLuaurc::write).transpose()
+}
+
+#[derive(Debug)]
+pub(crate) struct PreparedLuaurc {
+    path: PathBuf,
+    contents: String,
+}
+
+impl PreparedLuaurc {
+    pub(crate) fn write(self) -> Result<PathBuf> {
+        fs::write(&self.path, self.contents).map_err(|e| WoofError::io(&self.path, e))?;
+        Ok(self.path)
+    }
+}
+
+pub(crate) fn prepare_luaurc(
+    project_root: &Path,
+    config: &LuaurcConfig,
+    new_aliases: &BTreeMap<String, String>,
+    previously_managed: &[String],
+) -> Result<Option<PreparedLuaurc>> {
     if !config.sync {
         return Ok(None);
     }
@@ -189,8 +211,7 @@ pub fn sync_luaurc(
     let mut rendered = serde_json::to_string_pretty(&Value::Object(root_obj))
         .map_err(|source| WoofError::Json { path: luaurc_path.clone(), source })?;
     rendered.push('\n');
-    fs::write(&luaurc_path, rendered).map_err(|e| WoofError::io(&luaurc_path, e))?;
-    Ok(Some(luaurc_path))
+    Ok(Some(PreparedLuaurc { path: luaurc_path, contents: rendered }))
 }
 
 /// Remove `woof`-managed aliases from `.luaurc` during `woof clean` / `woof nuke`.

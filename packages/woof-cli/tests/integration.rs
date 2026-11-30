@@ -769,3 +769,61 @@ async fn transitive_deps_emit_nested_luaurc_and_pass_integrity_check() {
     mid_server.stop();
     leaf_server.stop();
 }
+
+#[test]
+fn invalid_alias_configuration_does_not_replace_existing_install() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project = tmp.path().join("project");
+    let store = tmp.path().join("store");
+    for (dep, code) in [("first", "return 1\n"), ("second", "return 2\n")] {
+        let dir = project.join(dep);
+        fs::create_dir_all(&dir).expect("create dependency");
+        fs::write(dir.join("init.luau"), code).expect("write dependency");
+    }
+
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_woof"))
+            .arg("--manifest-dir")
+            .arg(&project)
+            .arg("--store-dir")
+            .arg(&store)
+            .args(args)
+            .output()
+            .expect("run woof")
+    };
+    let write_manifest = |dep: &str| {
+        let text = format!("[package]\nname = \"app\"\n[dependencies]\nlib = {{ path = \"{dep}\" }}\n");
+        fs::write(project.join("woof.toml"), text).expect("write manifest");
+    };
+    let install = ["install", "--offline", "--link-mode", "copy"];
+    write_manifest("first");
+    let out = run(&install);
+    assert!(out.status.success(), "first install: {}", String::from_utf8_lossy(&out.stderr));
+    let lock_path = project.join(LOCKFILE_FILENAME);
+    let stamp_path = project.join(PACKAGES_DIR_NAME).join(INSTALLED_LOCK_FILENAME);
+    let old_lock = fs::read(&lock_path).expect("read original lock");
+    let old_stamp = fs::read(&stamp_path).expect("read original stamp");
+    let old_luaurc = fs::read(project.join(".luaurc")).expect("read original alias file");
+
+    write_manifest("second");
+    for invalid_alias_file in ["{", r#"{"aliases":[]}"#] {
+        fs::write(project.join(".luaurc"), invalid_alias_file).expect("write invalid alias configuration");
+        let out = run(&install);
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains(".luaurc"));
+        assert_eq!(fs::read(&lock_path).expect("project lock survives"), old_lock);
+        assert_eq!(fs::read(&stamp_path).expect("installed stamp survives"), old_stamp);
+        assert_eq!(
+            fs::read_to_string(project.join("luau_packages/lib/init.luau")).expect("old package survives"),
+            "return 1\n"
+        );
+    }
+
+    fs::write(project.join(".luaurc"), old_luaurc).expect("repair alias file");
+    let out = run(&install);
+    assert!(out.status.success(), "retry install: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        fs::read_to_string(project.join("luau_packages/lib/init.luau")).expect("read replaced package"),
+        "return 2\n"
+    );
+}
