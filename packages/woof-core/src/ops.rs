@@ -93,6 +93,7 @@ pub fn init(dir: &Path, options: &InitOptions) -> Result<PathBuf> {
 
 /// Resolve dependencies and write `woof.lock` without modifying `luau_packages/`.
 pub async fn lock(project_root: &Path, store: &Store, options: LockOptions) -> Result<LockReport> {
+    let _operation = store.lock_operation_async().await?;
     let manifest = Manifest::load(&project_root.join(MANIFEST_FILENAME))?;
     let fetcher = Fetcher::new(store.clone(), options.offline)?;
 
@@ -112,6 +113,7 @@ pub async fn lock(project_root: &Path, store: &Store, options: LockOptions) -> R
 /// Resolve, verify, fetch into the global CAS store, materialize `luau_packages/`,
 /// stamp `luau_packages/.woof.lock`, and synchronize `.luaurc`.
 pub async fn install(project_root: &Path, store: &Store, options: InstallOptions) -> Result<InstallReport> {
+    let _operation = store.lock_operation_async().await?;
     let manifest = Manifest::load(&project_root.join(MANIFEST_FILENAME))?;
     let fetcher = Fetcher::new(store.clone(), options.offline)?;
 
@@ -192,6 +194,7 @@ pub async fn install(project_root: &Path, store: &Store, options: InstallOptions
 /// Verify `woof.lock` matches `woof.toml`, verify `luau_packages/.woof.lock` matches `woof.lock`,
 /// and cryptographically verify materialized trees inside `luau_packages/`.
 pub async fn check(project_root: &Path, store: &Store) -> Result<CheckReport> {
+    let _operation = store.lock_operation_async().await?;
     let manifest = Manifest::load(&project_root.join(MANIFEST_FILENAME))?;
     let lock_path = project_root.join(LOCKFILE_FILENAME);
     let lockfile = Lockfile::load(&lock_path)?;
@@ -302,6 +305,11 @@ fn single_top_level_dir(root: &Path) -> Option<PathBuf> {
 
 /// Safely remove `luau_packages/` (junction-safe) and prune `woof`-managed aliases from `.luaurc`.
 pub fn clean(project_root: &Path, store: &Store) -> Result<CleanReport> {
+    let _operation = store.lock_operation()?;
+    clean_locked(project_root, store)
+}
+
+fn clean_locked(project_root: &Path, store: &Store) -> Result<CleanReport> {
     let manifest_path = project_root.join(MANIFEST_FILENAME);
     let luaurc_cfg = if manifest_path.is_file() {
         Manifest::load(&manifest_path)?.luaurc
@@ -353,9 +361,13 @@ pub fn sync(project_root: &Path, check_only: bool) -> Result<SyncReport> {
 /// Wipe project `luau_packages/` + managed `.luaurc` aliases, and optionally nuke the entire
 /// global CAS store.
 pub fn nuke(project_root: &Path, store: &Store, include_store: bool) -> Result<()> {
-    let _ = clean(project_root, store)?;
+    let operation = store.lock_operation()?;
     if include_store {
-        store.nuke()?;
+        operation.validate_nuke_target()?;
+    }
+    let _ = clean_locked(project_root, store)?;
+    if include_store {
+        operation.nuke_contents()?;
     }
     Ok(())
 }
