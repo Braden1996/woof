@@ -2,7 +2,9 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::emit::{WoofGraph, build_graph, prune_luaurc_managed_aliases, read_existing_graph, sync_luaurc};
+use crate::emit::{
+    PreparedLuaurc, WoofGraph, build_graph, prepare_luaurc, prune_luaurc_managed_aliases, read_existing_graph,
+};
 use crate::error::{Result, WoofError};
 use crate::fetch::Fetcher;
 use crate::hash::hash_directory_tree;
@@ -148,6 +150,9 @@ pub async fn install(project_root: &Path, store: &Store, options: InstallOptions
 
     // Preserve previously managed aliases before replacing `luau_packages/`.
     let previously_managed = read_previously_managed_aliases(project_root);
+    // Reject invalid alias configuration before replacing any installed project files.
+    let luaurc =
+        prepare_luaurc(project_root, &manifest.luaurc, &resolution.lockfile.managed_aliases(), &previously_managed)?;
 
     // Materialize `luau_packages/` from verified CAS trees and local paths.
     let materialized = materialize_project(project_root, &resolution.packages, options.link_mode)?;
@@ -168,8 +173,7 @@ pub async fn install(project_root: &Path, store: &Store, options: InstallOptions
     // Stamp `luau_packages/.woof.lock` (exact canonical copy of `woof.lock`) and sync `.luaurc`.
     resolution.lockfile.write_installed(project_root)?;
     let graph = build_graph(&manifest, &materialized);
-    let luaurc_updated =
-        sync_luaurc(project_root, &manifest.luaurc, &resolution.lockfile.managed_aliases(), &previously_managed)?;
+    let luaurc_updated = luaurc.map(PreparedLuaurc::write).transpose()?;
 
     // Register live CAS references for `woof store prune`.
     let (blobs, trees) = collect_store_refs(&resolution.lockfile);
