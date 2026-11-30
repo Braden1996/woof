@@ -646,3 +646,56 @@ fn workspace_lint_catches_drift_and_woof_sync_aligns_member_versions() {
     let after = ops::lint(&root).expect("lint after sync");
     assert_eq!(after.error_count(), 0);
 }
+
+#[test]
+fn sync_replaces_release_metadata_and_preserves_local_options() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path();
+    let member = root.join("member");
+    fs::create_dir(&member).expect("create member");
+    fs::write(
+        root.join("woof.toml"),
+        r#"
+[workspace]
+members = ["member"]
+[dependencies]
+archive = { github = "example/package", tag = "v2.0.0", asset = "v2.zip" }
+bundle = { github = "example/other", tag = "v2.0.0", assets = { "a.luau" = "" }, checksums = "v2-checksums.txt" }
+"#,
+    )
+    .expect("write root manifest");
+    let old_digest = "a".repeat(64);
+    let manifest_path = member.join("woof.toml");
+    let before = format!(
+        r#"
+[package]
+name = "member"
+[dependencies]
+archive = {{ github = "example/package", tag = "v1.0.0", asset = "v1.zip", sha256 = "{old_digest}", checksums = "v1-checksums.txt", subpath = "src" }}
+[dependencies.bundle]
+github = "example/other"
+tag = "v1.0.0"
+asset = "bundle.zip"
+sha256 = "{old_digest}"
+"#
+    );
+    fs::write(&manifest_path, &before).expect("write member manifest");
+    assert_eq!(ops::sync(root, true).expect("check sync").mismatches.len(), 2);
+    assert_eq!(fs::read_to_string(&manifest_path).expect("read manifest"), before);
+
+    ops::sync(root, false).expect("apply sync");
+    let manifest = Manifest::load(&manifest_path).expect("read synchronized manifest");
+    let archive = &manifest.dependencies["archive"];
+    assert_eq!(archive.tag.as_deref(), Some("v2.0.0"));
+    assert_eq!(archive.asset.as_deref(), Some("v2.zip"));
+    assert_eq!(archive.sha256, None);
+    assert_eq!(archive.checksums, None);
+    assert_eq!(archive.subpath.as_deref(), Some("src"));
+    let bundle = &manifest.dependencies["bundle"];
+    assert_eq!(bundle.tag.as_deref(), Some("v2.0.0"));
+    assert_eq!(bundle.asset, None);
+    assert_eq!(bundle.sha256, None);
+    assert_eq!(bundle.assets, BTreeMap::from([("a.luau".to_owned(), String::new())]));
+    assert_eq!(bundle.checksums.as_deref(), Some("v2-checksums.txt"));
+    assert_eq!(ops::sync(root, false).expect("sync again").updated_files, Vec::<String>::new());
+}

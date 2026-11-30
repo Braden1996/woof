@@ -15,7 +15,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use toml_edit::{DocumentMut, Item, Table, Value};
+use toml_edit::{DocumentMut, InlineTable, Item, Value};
 
 use crate::error::{Result, WoofError};
 use crate::hash::to_posix_path;
@@ -524,44 +524,32 @@ fn apply_toml_sync_edits(manifest_path: &Path, edits: &[(&'static str, String, D
         let Some(section_table) = doc.get_mut(section).and_then(Item::as_table_like_mut) else {
             continue;
         };
-        let Some(entry) = section_table.get_mut(alias) else {
+        let Some(entry) = section_table.get_mut(alias).and_then(Item::as_table_like_mut) else {
             continue;
         };
 
-        if let Some(inline) = entry.as_inline_table_mut() {
-            if let Some(tag) = &winner.tag {
-                inline.insert("tag", Value::from(tag.as_str()));
+        // A release's metadata is one record: missing fields on the winner must not
+        // leave behind values from the previous release.
+        for (field, value) in [
+            ("tag", winner.tag.as_deref()),
+            ("asset", winner.asset.as_deref()),
+            ("sha256", winner.sha256.as_deref()),
+            ("checksums", winner.checksums.as_deref()),
+        ] {
+            if let Some(value) = value {
+                entry.insert(field, toml_edit::value(value));
+            } else {
+                entry.remove(field);
             }
-            if let Some(asset) = &winner.asset {
-                inline.insert("asset", Value::from(asset.as_str()));
+        }
+        if winner.assets.is_empty() {
+            entry.remove("assets");
+        } else {
+            let mut assets = InlineTable::new();
+            for (name, digest) in &winner.assets {
+                assets.insert(name, Value::from(digest.as_str()));
             }
-            if let Some(sha) = &winner.sha256 {
-                inline.insert("sha256", Value::from(sha.as_str()));
-            }
-            if !winner.assets.is_empty() {
-                let mut assets_inline = toml_edit::InlineTable::new();
-                for (k, v) in &winner.assets {
-                    assets_inline.insert(k, Value::from(v.as_str()));
-                }
-                inline.insert("assets", Value::InlineTable(assets_inline));
-            }
-        } else if let Some(table) = entry.as_table_mut() {
-            if let Some(tag) = &winner.tag {
-                table.insert("tag", toml_edit::value(tag.as_str()));
-            }
-            if let Some(asset) = &winner.asset {
-                table.insert("asset", toml_edit::value(asset.as_str()));
-            }
-            if let Some(sha) = &winner.sha256 {
-                table.insert("sha256", toml_edit::value(sha.as_str()));
-            }
-            if !winner.assets.is_empty() {
-                let mut sub = Table::new();
-                for (k, v) in &winner.assets {
-                    sub.insert(k, toml_edit::value(v.as_str()));
-                }
-                table.insert("assets", Item::Table(sub));
-            }
+            entry.insert("assets", Item::Value(Value::InlineTable(assets)));
         }
     }
 
