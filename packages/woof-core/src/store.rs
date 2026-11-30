@@ -259,11 +259,7 @@ impl Store {
                 ))
             })?;
 
-            let still_active = proj_ref.project_root.is_dir()
-                && (proj_ref.project_root.join(LOCKFILE_FILENAME).is_file()
-                    || proj_ref.project_root.join("luau_packages").is_dir());
-
-            if still_active {
+            if project_is_active(&proj_ref.project_root)? {
                 live_blobs.extend(proj_ref.blobs);
                 live_trees.extend(proj_ref.trees);
             } else {
@@ -352,6 +348,25 @@ impl Store {
         let key = sha256_bytes(canonical_project_root.to_string_lossy().as_bytes());
         self.refs_dir().join(format!("{key}.json"))
     }
+}
+
+fn metadata_if_present(path: &Path) -> Result<Option<fs::Metadata>> {
+    match fs::metadata(path) {
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(WoofError::io(path, err)),
+    }
+}
+
+// A permissions or I/O error is not evidence that project state disappeared.
+fn project_is_active(root: &Path) -> Result<bool> {
+    if !metadata_if_present(root)?.is_some_and(|meta| meta.is_dir()) {
+        return Ok(false);
+    }
+    if metadata_if_present(&root.join(LOCKFILE_FILENAME))?.is_some_and(|meta| meta.is_file()) {
+        return Ok(true);
+    }
+    Ok(metadata_if_present(&root.join("luau_packages"))?.is_some_and(|meta| meta.is_dir()))
 }
 
 fn is_published_ref(path: &Path) -> bool {

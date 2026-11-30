@@ -74,3 +74,50 @@ fn registering_again_replaces_the_reference_and_prune_ignores_unpublished_files(
     assert!(!old.exists(), "old reference was replaced");
     assert!(new.is_file(), "new reference is live");
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn prune_keeps_cache_when_a_live_project_cannot_be_inspected() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let ancestor = tmp.path().join("ancestor");
+    let project = ancestor.join("project");
+    fs::create_dir_all(&project).expect("make project");
+    fs::write(project.join("woof.lock"), "fixture").expect("write live project marker");
+    let store = Store::open(tmp.path().join("store")).expect("open store");
+    let (digest, blob) = store.put_blob_bytes("fixture", b"cached blob", None).expect("cache blob");
+    let folder = store.create_staging_dir().expect("create staging directory");
+    fs::write(folder.path().join("payload"), "cached tree").expect("stage tree");
+    let (tree_digest, tree) = store.commit_tree_from_staging(folder).expect("commit tree");
+    store.register_project_ref(&project, &[digest], &[tree_digest]).expect("register live project");
+    let reference = fs::read_dir(store.refs_dir())
+        .expect("list references")
+        .next()
+        .expect("one reference")
+        .expect("open reference entry")
+        .path();
+
+    let original = fs::metadata(&ancestor).expect("read original permissions").permissions();
+    fs::set_permissions(&ancestor, fs::Permissions::from_mode(0o000)).expect("deny traversal");
+    let inaccessible = fs::metadata(&project).is_err_and(|err| err.kind() == std::io::ErrorKind::PermissionDenied);
+    let rejected = inaccessible.then(|| prune(&store, &project));
+    fs::set_permissions(&ancestor, original).expect("restore traversal");
+    let Some(rejected) = rejected else {
+        // Root or a test runner with DAC override cannot exercise this OS error.
+        return;
+    };
+
+    assert!(!rejected.status.success(), "prune should not assume an inaccessible project disappeared");
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("ancestor"));
+    assert!(reference.is_file(), "retain the record");
+    assert!(blob.is_file(), "retain the blob");
+    assert!(tree.is_dir(), "retain the tree");
+
+    fs::remove_dir_all(&project).expect("actually remove the project");
+    let completed = prune(&store, &ancestor);
+    assert!(completed.status.success(), "{}", String::from_utf8_lossy(&completed.stderr));
+    assert!(!reference.exists(), "prune can reclaim a missing project's record");
+    assert!(!blob.exists(), "prune can reclaim its blob");
+    assert!(!tree.exists(), "prune can reclaim its tree");
+}

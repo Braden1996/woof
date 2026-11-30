@@ -1,6 +1,6 @@
 ---- MODULE ProjectRefPublication ----
 EXTENDS TLC
-CONSTANTS AtomicPublish, StopOnUnknown, StartUnreadable
+CONSTANTS AtomicPublish, StopOnUnknown, StartUnreadable, ProjectAccessible, InspectRootErrors
 VARIABLES writer, visible, blob, scan
 vars == <<writer, visible, blob, scan>>
 
@@ -26,10 +26,13 @@ Interrupt == /\ writer = "staged"
              /\ writer' = "done"
              /\ UNCHANGED <<visible, blob, scan>>
 
+UnableToMark == (visible = "unknown" /\ StopOnUnknown) \/ (~ProjectAccessible /\ InspectRootErrors)
+MarkedLive == visible = "valid" /\ ProjectAccessible
+
 Prune == /\ writer # "staged"
          /\ scan = "not-run"
-         /\ scan' = IF visible = "unknown" /\ StopOnUnknown THEN "stopped" ELSE "swept"
-         /\ blob' = IF visible = "unknown" /\ ~StopOnUnknown THEN FALSE ELSE blob
+         /\ scan' = IF UnableToMark THEN "stopped" ELSE "swept"
+         /\ blob' = IF UnableToMark \/ MarkedLive THEN blob ELSE FALSE
          /\ UNCHANGED <<writer, visible>>
 
 Spec == Init /\ [][Begin \/ Finish \/ Interrupt \/ Prune]_vars
