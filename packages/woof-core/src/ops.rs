@@ -15,6 +15,8 @@ use crate::manifest::{MANIFEST_FILENAME, Manifest, PackageKind, TargetRuntime};
 use crate::resolve::{ResolveOptions, resolve_project};
 use crate::store::{PruneReport, Store};
 
+mod installed_layout;
+
 /// Options for [`init`].
 #[derive(Debug, Clone)]
 pub struct InitOptions {
@@ -196,7 +198,7 @@ pub async fn install(project_root: &Path, store: &Store, options: InstallOptions
 }
 
 /// Verify `woof.lock` matches `woof.toml`, verify `luau_packages/.woof.lock` matches `woof.lock`,
-/// and cryptographically verify materialized trees inside `luau_packages/`.
+/// and verify materialized trees and generated nested aliases inside `luau_packages/`.
 pub async fn check(project_root: &Path, store: &Store) -> Result<CheckReport> {
     let manifest = Manifest::load(&project_root.join(MANIFEST_FILENAME))?;
     let lock_path = project_root.join(LOCKFILE_FILENAME);
@@ -253,6 +255,8 @@ pub async fn check(project_root: &Path, store: &Store) -> Result<CheckReport> {
             }
         }
     }
+
+    installed_layout::check_nested_layout(project_root, &lockfile, &mut errors);
 
     if !errors.is_empty() {
         return Err(WoofError::IntegrityCheckFailed(errors));

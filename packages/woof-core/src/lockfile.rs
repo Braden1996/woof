@@ -103,6 +103,21 @@ impl LockedPackage {
         }
     }
 
+    pub(crate) fn nested_alias_target(&self, alias: &str) -> String {
+        let mut target = format!("./{PACKAGES_DIR_NAME}/{alias}");
+        if self.uses_nested_wrapper() {
+            target.push_str("/pkg");
+        }
+        if let Some(subpath) = &self.subpath {
+            let clean = to_posix_path(Path::new(subpath));
+            if !clean.is_empty() {
+                target.push('/');
+                target.push_str(&clean);
+            }
+        }
+        target
+    }
+
     /// Returns `true` if this package should be exposed as a direct require alias in root `.luaurc`.
     pub fn exposes_root_alias(&self) -> bool {
         self.direct && (self.kind != PackageKind::Types || self.entry.is_some() || self.subpath.is_some())

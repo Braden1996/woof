@@ -1,0 +1,89 @@
+use std::fs;
+use std::io::{Cursor, Write as _};
+use std::path::Path;
+use std::process::Command;
+
+use sha2::{Digest as _, Sha256};
+use woof_core::link::safe_remove_dir_all;
+use zip::write::SimpleFileOptions;
+
+#[expect(clippy::expect_used, reason = "failure to construct a test fixture must fail the test")]
+fn archive(dir: &Path, name: &str, entries: &[(&str, &[u8])]) -> String {
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for &(path, bytes) in entries {
+        zip.start_file(path, SimpleFileOptions::default()).expect("start fixture file");
+        zip.write_all(bytes).expect("write fixture file");
+    }
+    let buffer = zip.finish().expect("finish fixture zip").into_inner();
+    let file = dir.join(format!("{name}.zip"));
+    let sha = format!("{:x}", Sha256::digest(&buffer));
+    fs::write(&file, buffer).expect("write fixture zip");
+    let path = file.to_string_lossy().replace('\\', "/");
+    format!("{{ url = \"file://{path}\", sha256 = \"{sha}\", strip_prefix = false }}")
+}
+
+#[test]
+fn check_validates_nested_aliases_and_materialized_edge_payloads() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project = tmp.path().join("app");
+    let store = tmp.path().join("store");
+    fs::create_dir(&project).expect("mkdir project");
+
+    let leaf_source = archive(tmp.path(), "leaf", &[("init.luau", b"return 42\n")]);
+    let parent_manifest = format!("[package]\nname = \"parent\"\n[dependencies]\nleaf = {leaf_source}\n");
+    let parent_source = archive(
+        tmp.path(),
+        "parent",
+        &[("init.luau", b"return require(\"@leaf\")\n"), ("woof.toml", parent_manifest.as_bytes())],
+    );
+    fs::write(
+        project.join("woof.toml"),
+        format!("[package]\nname = \"app\"\n[dependencies]\nparent = {parent_source}\n"),
+    )
+    .expect("write project manifest");
+
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_woof"))
+            .arg("--manifest-dir")
+            .arg(&project)
+            .arg("--store-dir")
+            .arg(&store)
+            .args(args)
+            .output()
+            .expect("run CLI")
+    };
+    let output = run(&["install", "--offline"]);
+    assert!(output.status.success(), "install: {}", String::from_utf8_lossy(&output.stderr));
+    let expect_ok = || {
+        let out = run(&["check"]);
+        assert!(out.status.success(), "check: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    let expect_failure = |message: &str| {
+        let out = run(&["check"]);
+        assert!(!out.status.success(), "check accepted {message}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("leaf"));
+    };
+
+    let parent = project.join("luau_packages/parent");
+    let config = parent.join(".luaurc");
+    let nested = parent.join("luau_packages/leaf");
+    let config_bytes = fs::read(&config).expect("read generated wrapper config");
+    let leaf_bytes = fs::read(nested.join("init.luau")).expect("read linked leaf");
+    expect_ok();
+
+    fs::write(&config, r#"{"aliases":{"leaf":"./missing"}}"#).expect("redirect generated alias");
+    expect_failure("a misdirected generated alias");
+    fs::write(&config, config_bytes).expect("restore generated alias");
+
+    safe_remove_dir_all(&nested).expect("detach installed nested link only");
+    expect_failure("a missing nested link");
+
+    // Simulate a valid physical nested copy independently of how an installer produced it.
+    // The canonical virtual slot remains intact throughout these two assertions.
+    fs::create_dir(&nested).expect("create physical copied edge");
+    let file = nested.join("init.luau");
+    fs::write(&file, leaf_bytes).expect("write matching physical copy");
+    expect_ok();
+    fs::write(&file, b"return 100\n").expect("modify copied payload without touching CAS");
+    expect_failure("a drifted nested copy");
+}
