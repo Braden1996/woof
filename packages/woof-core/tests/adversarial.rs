@@ -443,6 +443,50 @@ async fn resolver_handles_diamond_graphs_3_node_cycles_and_alias_conflicts() {
     assert!(matches!(conflict, WoofError::DependencyConflict { alias, .. } if alias == "util"));
 }
 
+#[tokio::test]
+async fn workspace_runtime_reachability_marks_dev_first_transitive_packages() {
+    let project = tempfile::tempdir().expect("project dir");
+    let root = project.path();
+    let store_dir = tempfile::tempdir().expect("store dir");
+    let store = Store::open(store_dir.path().to_path_buf()).expect("open store");
+    for dir in ["members/app", "vendor/shared", "vendor/middle", "vendor/leaf", "vendor/tools"] {
+        fs::create_dir_all(root.join(dir)).expect("create package directory");
+    }
+    fs::write(
+        root.join("woof.toml"),
+        "[workspace]\nmembers = [\"members/*\"]\n[dev-dependencies]\nshared = { path = \"vendor/shared\" }\ntools = { path = \"vendor/tools\" }\n",
+    )
+    .expect("write root manifest");
+    for (package, child) in [("shared", "middle"), ("middle", "leaf")] {
+        fs::write(
+            root.join("vendor").join(package).join("woof.toml"),
+            format!("[package]\nname = \"{package}\"\n[dependencies]\n{child} = {{ path = \"../{child}\" }}\n"),
+        )
+        .expect("write transitive manifest");
+    }
+    fs::write(root.join("vendor/leaf/init.luau"), "return {}\n").expect("leaf module");
+    fs::write(root.join("vendor/tools/init.luau"), "return {}\n").expect("dev tool");
+
+    let options = InstallOptions { offline: true, ..InstallOptions::default() };
+    let member = root.join("members/app/woof.toml");
+    fs::write(&member, "[package]\nname = \"app\"\n").expect("member without runtime dependencies");
+    let dev_only = ops::install(root, &store, options).await.expect("install dev graph");
+    assert_eq!(dev_only.package_count, 4);
+    assert!(dev_only.graph.packages.iter().all(|package| package.dev));
+
+    fs::write(&member, "[package]\nname = \"app\"\n[dependencies]\nshared = { path = \"../../vendor/shared\" }\n")
+        .expect("member claims shared dependency at runtime");
+    let mixed = ops::install(root, &store, options).await.expect("install mixed graph");
+    let lock = woof_core::lockfile::Lockfile::load(&root.join("woof.lock")).expect("load lock");
+    for (name, dev) in [("shared", false), ("middle", false), ("leaf", false), ("tools", true)] {
+        let graph_pkg = mixed.graph.packages.iter().find(|pkg| pkg.alias == name).expect("graph package");
+        let locked_pkg = lock.find_by_id(&graph_pkg.id).expect("lock package");
+        assert_eq!(graph_pkg.dev, dev, "graph classification for {name}");
+        assert_eq!(locked_pkg.dev, dev, "lock classification for {name}");
+    }
+    ops::install(root, &store, InstallOptions { frozen: true, ..options }).await.expect("frozen mixed install");
+}
+
 // ---------------------------------------------------------------------------
 // 5. `.luaurc` & Dangling Junction Adversarial Tests
 // ---------------------------------------------------------------------------
