@@ -736,18 +736,32 @@ async fn transitive_deps_emit_nested_luaurc_and_pass_integrity_check() {
     let store_dir = tmp.path().join("store");
     fs::create_dir_all(&project_dir).expect("mkdir app");
 
-    // Package B (leaf)
+    let tail_zip = build_zip_bytes(&[("tail-1.0.0/src/init.luau", b"return { value = 42 }\n")]);
+    let tail_sha = sha256_hex(&tail_zip);
+    let tail_server = MockHttpServer::start(BTreeMap::from([
+        ("/org/tail/releases/download/v1.0.0/tail-1.0.0.zip".to_owned(), tail_zip),
+        (
+            "/org/tail/releases/download/v1.0.0/SHA256SUMS".to_owned(),
+            format!("{tail_sha}  tail-1.0.0.zip\n").into_bytes(),
+        ),
+    ]))
+    .await;
+
+    let leaf_manifest = format!(
+        "[package]\nname = \"leaf\"\nversion = \"1.0.0\"\n[dependencies]\n         tail = {{ github = \"org/tail\", tag = \"v1.0.0\", asset = \"tail-1.0.0.zip\", subpath = \"src\", strip_prefix = true, github_base_url = \"{}\" }}\n",
+        tail_server.base_url
+    );
     let leaf_zip = build_zip_bytes(&[
-        ("leaf-1.0.0/src/init.luau", b"return { value = 42 }\n"),
-        ("leaf-1.0.0/woof.toml", b"[package]\nname = \"leaf\"\nversion = \"1.0.0\"\n"),
+        ("leaf-1.0.0/src/init.luau", b"return require(\"@tail\")\n"),
+        ("leaf-1.0.0/woof.toml", leaf_manifest.as_bytes()),
     ]);
     let leaf_sha = sha256_hex(&leaf_zip);
 
     // Start mock server first so pkg A's manifest can point to its base_url.
     let mut routes = BTreeMap::new();
-    routes.insert("/org/leaf/releases/download/v1.0.0/leaf-1.0.0.zip".to_owned(), leaf_zip);
+    routes.insert("/org/zleaf/releases/download/v1.0.0/leaf-1.0.0.zip".to_owned(), leaf_zip);
     routes.insert(
-        "/org/leaf/releases/download/v1.0.0/SHA256SUMS".to_owned(),
+        "/org/zleaf/releases/download/v1.0.0/SHA256SUMS".to_owned(),
         format!("{leaf_sha}  leaf-1.0.0.zip\n").into_bytes(),
     );
     let leaf_server = MockHttpServer::start(routes).await;
@@ -756,7 +770,7 @@ async fn transitive_deps_emit_nested_luaurc_and_pass_integrity_check() {
     let pkg_a_toml = format!(
         "[package]\nname = \"mid\"\nversion = \"1.0.0\"\n\n\
          [dependencies]\n\
-         inner_leaf = {{ github = \"org/leaf\", tag = \"v1.0.0\", asset = \"leaf-1.0.0.zip\", subpath = \"src\", strip_prefix = true, github_base_url = \"{}\" }}\n",
+         inner_leaf = {{ github = \"org/zleaf\", tag = \"v1.0.0\", asset = \"leaf-1.0.0.zip\", subpath = \"src\", strip_prefix = true, github_base_url = \"{}\" }}\n",
         leaf_server.base_url
     );
     let mid_zip = build_zip_bytes(&[
@@ -784,20 +798,20 @@ async fn transitive_deps_emit_nested_luaurc_and_pass_integrity_check() {
     )
     .expect("write root woof.toml");
 
-    let store = Store::open(store_dir).expect("open store");
+    let store = Store::open(store_dir.clone()).expect("open store");
     let report = ops::install(&project_dir, &store, InstallOptions::default()).await.expect("install");
-    assert_eq!(report.package_count, 2);
+    assert_eq!(report.package_count, 3);
     assert_eq!(report.direct_count, 1);
 
     // Direct package `mid` has nested deps so it uses `<slot>/pkg/` with `.luaurc` above `pkg/`.
     assert!(project_dir.join("luau_packages/mid/pkg/src/init.luau").is_file());
-    assert!(project_dir.join("luau_packages/mid/luau_packages/inner_leaf/src/init.luau").is_file());
+    assert!(project_dir.join("luau_packages/mid/luau_packages/inner_leaf/pkg/src/init.luau").is_file());
 
     let nested_luaurc: serde_json::Value = serde_json::from_str(
         &fs::read_to_string(project_dir.join("luau_packages/mid/.luaurc")).expect("read nested .luaurc"),
     )
     .expect("parse nested .luaurc");
-    assert_eq!(nested_luaurc["aliases"]["inner_leaf"], "./luau_packages/inner_leaf/src");
+    assert_eq!(nested_luaurc["aliases"]["inner_leaf"], "./luau_packages/inner_leaf/pkg/src");
 
     let root_luaurc: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(project_dir.join(".luaurc")).expect("read root .luaurc"))
@@ -814,7 +828,7 @@ async fn transitive_deps_emit_nested_luaurc_and_pass_integrity_check() {
 
     // Integrity check passes on transitive packages (untouched CAS tree under `pkg/`).
     let checked = ops::check(&project_dir, &store).await.expect("woof check passes");
-    assert_eq!(checked.verified_packages, 2);
+    assert_eq!(checked.verified_packages, 3);
 
     // Tampering with `luau_packages/.woof.lock` fails `woof check`.
     fs::write(project_dir.join(PACKAGES_DIR_NAME).join(INSTALLED_LOCK_FILENAME), "# drifted\n")
@@ -823,6 +837,28 @@ async fn transitive_deps_emit_nested_luaurc_and_pass_integrity_check() {
 
     mid_server.stop();
     leaf_server.stop();
+    tail_server.stop();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_woof"))
+        .arg("--manifest-dir")
+        .arg(&project_dir)
+        .arg("--store-dir")
+        .arg(&store_dir)
+        .args(["install", "--offline", "--frozen", "--link-mode", "copy"])
+        .output()
+        .expect("run copy install CLI");
+    assert!(output.status.success(), "copy install: {}", String::from_utf8_lossy(&output.stderr));
+    let copied_mid = project_dir.join("luau_packages/mid");
+    assert!(!is_reparse_or_symlink(&copied_mid).expect("inspect copy"));
+    let copied_leaf = copied_mid.join("luau_packages/inner_leaf");
+    assert!(copied_leaf.join("pkg/src/init.luau").is_file(), "mid's alias must point at its copied dependency");
+    assert!(!is_reparse_or_symlink(&copied_leaf).expect("inspect copied dependency"));
+    let copied_luaurc: serde_json::Value =
+        serde_json::from_slice(&fs::read(copied_leaf.join(".luaurc")).expect("read leaf aliases"))
+            .expect("parse leaf aliases");
+    assert_eq!(copied_luaurc["aliases"]["tail"], "./luau_packages/tail/src");
+    assert!(copied_leaf.join("luau_packages/tail/src/init.luau").is_file(), "child wrapper must include grandchild");
+    ops::check(&project_dir, &store).await.expect("copy layout integrity");
 }
 
 #[test]
