@@ -168,6 +168,24 @@ impl Lockfile {
         Self { version: LOCKFILE_VERSION, packages }
     }
 
+    /// A new project may have no lockfile, but an existing non-file is not absence.
+    /// Check this before installing anything that depends on writing the project lock.
+    pub(crate) fn validate_project_path_kind(path: &Path) -> Result<()> {
+        let entry = match fs::symlink_metadata(path) {
+            Ok(entry) => entry,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => return Err(WoofError::io(path, err)),
+        };
+
+        if entry.is_file()
+            || (entry.is_symlink() && fs::metadata(path).map_err(|err| WoofError::io(path, err))?.is_file())
+        {
+            return Ok(());
+        }
+
+        Err(WoofError::InvalidOperation(format!("lockfile path '{}' is not a regular file", path.display())))
+    }
+
     /// Load a lockfile from disk.
     pub fn load(path: &Path) -> Result<Self> {
         if !path.is_file() {
