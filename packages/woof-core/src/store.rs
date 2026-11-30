@@ -215,7 +215,13 @@ impl Store {
         let record = ProjectRef { project_root: canonical_root, blobs: blobs.to_vec(), trees: trees.to_vec() };
         let payload =
             serde_json::to_vec_pretty(&record).map_err(|source| WoofError::Json { path: ref_file.clone(), source })?;
-        fs::write(&ref_file, payload).map_err(|e| WoofError::io(&ref_file, e))?;
+        // Put staging in the same directory so the publication is a rename even
+        // when a store's data directories have different mount points.
+        let refs_dir = self.refs_dir();
+        let mut staged = NamedTempFile::new_in(&refs_dir).map_err(|e| WoofError::io(&refs_dir, e))?;
+        staged.write_all(&payload).map_err(|e| WoofError::io(staged.path(), e))?;
+        staged.as_file().sync_all().map_err(|e| WoofError::io(staged.path(), e))?;
+        staged.persist(&ref_file).map_err(|e| WoofError::io(&ref_file, e.error))?;
         Ok(())
     }
 
@@ -235,24 +241,23 @@ impl Store {
         let mut report = PruneReport::default();
         let mut live_blobs = BTreeSet::new();
         let mut live_trees = BTreeSet::new();
+        let mut stale_refs = Vec::new();
 
-        // 1. Inspect project refs; prune refs whose project root or lockfile/packages disappeared.
+        // 1. Read every published reference before deleting anything. A missing
+        // or malformed record is not evidence that its artifacts are unreferenced.
         for entry_res in fs::read_dir(self.refs_dir()).map_err(|e| WoofError::io(self.refs_dir(), e))? {
             let entry = entry_res.map_err(|e| WoofError::io(self.refs_dir(), e))?;
             let path = entry.path();
-            if !path.is_file() {
+            if !is_published_ref(&path) {
                 continue;
             }
-            let Ok(raw) = fs::read_to_string(&path) else {
-                let _ = fs::remove_file(&path);
-                report.removed_stale_refs += 1;
-                continue;
-            };
-            let Ok(proj_ref) = serde_json::from_str::<ProjectRef>(&raw) else {
-                let _ = fs::remove_file(&path);
-                report.removed_stale_refs += 1;
-                continue;
-            };
+            let raw = fs::read_to_string(&path).map_err(|e| WoofError::io(&path, e))?;
+            let proj_ref: ProjectRef = serde_json::from_str(&raw).map_err(|e| {
+                WoofError::InvalidOperation(format!(
+                    "cannot prune: invalid project reference '{}': {e}; recreate the reference before retrying",
+                    path.display()
+                ))
+            })?;
 
             let still_active = proj_ref.project_root.is_dir()
                 && (proj_ref.project_root.join(LOCKFILE_FILENAME).is_file()
@@ -262,7 +267,11 @@ impl Store {
                 live_blobs.extend(proj_ref.blobs);
                 live_trees.extend(proj_ref.trees);
             } else {
-                let _ = fs::remove_file(&path);
+                stale_refs.push(path);
+            }
+        }
+        for path in stale_refs {
+            if fs::remove_file(path).is_ok() {
                 report.removed_stale_refs += 1;
             }
         }
@@ -343,6 +352,14 @@ impl Store {
         let key = sha256_bytes(canonical_project_root.to_string_lossy().as_bytes());
         self.refs_dir().join(format!("{key}.json"))
     }
+}
+
+fn is_published_ref(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "json")
+        && path
+            .file_stem()
+            .and_then(std::ffi::OsStr::to_str)
+            .is_some_and(|key| key.len() == 64 && key.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 fn dir_size_bytes(path: &Path) -> u64 {
