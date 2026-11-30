@@ -523,6 +523,79 @@ async fn zip_slip_archive_rejected_during_install() {
 }
 
 #[tokio::test]
+async fn linked_transitive_local_package_has_a_checkable_slot() {
+    let project = tempfile::tempdir().expect("project dir");
+    let store_dir = tempfile::tempdir().expect("store dir");
+    let store = Store::open(store_dir.path().to_path_buf()).expect("open store");
+    let root = project.path();
+    fs::create_dir(root.join("parent")).expect("parent dir");
+    fs::create_dir(root.join("leaf")).expect("leaf dir");
+    fs::write(root.join("woof.toml"), "[package]\nname = \"app\"\n[dependencies]\nparent = { path = \"parent\" }\n")
+        .expect("root manifest");
+    fs::write(
+        root.join("parent/woof.toml"),
+        "[package]\nname = \"parent\"\n[dependencies]\nleaf = { path = \"../leaf\" }\n",
+    )
+    .expect("parent manifest");
+    let leaf = root.join("leaf/init.luau");
+
+    for mode in [LinkMode::Auto, LinkMode::Hardlink] {
+        fs::write(&leaf, "return 1\n").expect("local module");
+        let opts = InstallOptions { offline: true, link_mode: mode, ..InstallOptions::default() };
+        ops::install(root, &store, opts).await.expect("install local transitive dependency");
+        ops::check(root, &store).await.expect("a successful install must check");
+        let lock = Lockfile::load(&root.join(LOCKFILE_FILENAME)).expect("load lock");
+        let item = lock.find_by_id("path:leaf").expect("transitive leaf");
+        let installed_leaf = root.join(item.effective_package_dir());
+        assert!(is_reparse_or_symlink(&installed_leaf).expect("inspect installed leaf link"));
+        assert_eq!(
+            fs::canonicalize(&installed_leaf).expect("canonical slot"),
+            fs::canonicalize(root.join("leaf")).expect("canonical source")
+        );
+        assert!(!root.join("luau_packages/leaf").exists(), "must not expose a root alias");
+        fs::write(&leaf, "return 2\n").expect("edit the actual local module");
+        let err = ops::check(root, &store).await.expect_err("check must notice a changed local tree");
+        assert!(matches!(err, WoofError::LockfileDrift(_)));
+        ops::clean(root, &store).expect("clean linked install");
+        assert!(!installed_leaf.exists());
+        assert_eq!(fs::read_to_string(&leaf).expect("read untouched source"), "return 2\n");
+    }
+}
+
+#[tokio::test]
+async fn conflicting_transitive_local_slots_do_not_modify_the_sources() {
+    let project = tempfile::tempdir().expect("project dir");
+    let store_dir = tempfile::tempdir().expect("store dir");
+    let store = Store::open(store_dir.path().to_path_buf()).expect("open store");
+    let root = project.path();
+    fs::write(
+        root.join("woof.toml"),
+        "[package]\nname = \"app\"\n[dependencies]\na = { path = \"a\" }\nb = { path = \"b\" }\n",
+    )
+    .expect("root manifest");
+    for parent in ["a", "b"] {
+        let dir = root.join(parent);
+        fs::create_dir_all(dir.join("leaf")).expect("create local dirs");
+        fs::write(dir.join("leaf/init.luau"), "return {}\n").expect("same content");
+        fs::write(
+            dir.join("woof.toml"),
+            format!("[package]\nname = \"{parent}\"\n[dependencies]\nleaf = {{ path = \"leaf\" }}\n"),
+        )
+        .expect("parent manifest");
+    }
+
+    let err = ops::install(root, &store, InstallOptions { offline: true, ..InstallOptions::default() })
+        .await
+        .expect_err("distinct sources cannot both own the linked slot");
+    assert!(matches!(err, WoofError::InvalidOperation(message) if message.contains("virtual slot")));
+    assert!(!root.join(LOCKFILE_FILENAME).exists());
+    ops::clean(root, &store).expect("remove partial package tree");
+    for src in ["a/leaf/init.luau", "b/leaf/init.luau"] {
+        assert_eq!(fs::read_to_string(root.join(src)).expect("preserved local source"), "return {}\n");
+    }
+}
+
+#[tokio::test]
 async fn windows_junction_safe_local_dep_install_clean_and_store_prune() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let store = Store::open(tmp.path().join("store")).expect("open store");
