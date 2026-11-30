@@ -94,13 +94,14 @@ pub fn init(dir: &Path, options: &InitOptions) -> Result<PathBuf> {
 /// Resolve dependencies and write `woof.lock` without modifying `luau_packages/`.
 pub async fn lock(project_root: &Path, store: &Store, options: LockOptions) -> Result<LockReport> {
     let manifest = Manifest::load(&project_root.join(MANIFEST_FILENAME))?;
+    let lock_path = project_root.join(LOCKFILE_FILENAME);
+    Lockfile::validate_project_path_kind(&lock_path)?;
     let fetcher = Fetcher::new(store.clone(), options.offline)?;
 
     let resolution =
         resolve_project(project_root, &manifest, &fetcher, ResolveOptions { frozen: false, max_concurrency: None })
             .await?;
 
-    let lock_path = project_root.join(LOCKFILE_FILENAME);
     resolution.lockfile.write(&lock_path)?;
 
     let (blobs, trees) = collect_store_refs(&resolution.lockfile);
@@ -113,6 +114,11 @@ pub async fn lock(project_root: &Path, store: &Store, options: LockOptions) -> R
 /// stamp `luau_packages/.woof.lock`, and synchronize `.luaurc`.
 pub async fn install(project_root: &Path, store: &Store, options: InstallOptions) -> Result<InstallReport> {
     let manifest = Manifest::load(&project_root.join(MANIFEST_FILENAME))?;
+    // Frozen installs only read the project lock. An unusable destination should stop
+    // a non-frozen install before it materializes the replacement package tree.
+    if !options.frozen {
+        Lockfile::validate_project_path_kind(&project_root.join(LOCKFILE_FILENAME))?;
+    }
     let fetcher = Fetcher::new(store.clone(), options.offline)?;
 
     let resolution = resolve_project(
