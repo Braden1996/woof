@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
 use crate::error::{Result, WoofError};
-use crate::hash::to_posix_path;
 use crate::resolve::ResolvedPackage;
 
 /// Directory name for installed Luau packages.
@@ -305,17 +304,7 @@ fn wire_nested_deps(
                 } else {
                     create_dir_link(child_target, &link_dst)?;
                 }
-                let mut rel_target = format!("./{PACKAGES_DIR_NAME}/{dep_alias}");
-                if child_pkg.locked.uses_nested_wrapper() {
-                    rel_target.push_str("/pkg");
-                }
-                if let Some(sub) = &child_pkg.locked.subpath {
-                    let clean = to_posix_path(Path::new(sub));
-                    if !clean.is_empty() {
-                        rel_target.push('/');
-                        rel_target.push_str(&clean);
-                    }
-                }
+                let rel_target = child_pkg.locked.nested_alias_target(&dep_alias);
                 nested_aliases.insert(dep_alias, serde_json::Value::String(rel_target));
             }
         }
