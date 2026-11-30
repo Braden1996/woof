@@ -1,7 +1,8 @@
 use std::collections::BTreeSet;
-use std::fs;
+use std::fs::{self, File, TryLockError};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use directories::BaseDirs;
 use serde::{Deserialize, Serialize};
@@ -9,16 +10,56 @@ use tempfile::{NamedTempFile, TempDir};
 
 use crate::error::{Result, WoofError};
 use crate::hash::{hash_directory_tree, normalize_sha256, sha256_bytes, sha256_file};
-use crate::link::safe_remove_dir_all;
+use crate::link::{is_reparse_or_symlink, safe_remove_dir_all};
 use crate::lockfile::LOCKFILE_FILENAME;
 
 /// Environment variable overriding the global CAS store directory.
 pub const ENV_STORE_DIR: &str = "WOOF_STORE_DIR";
 
+// A rendezvous for every process accessing this root. Nuke must retain it:
+// a waiter can have the file open before it acquires the lock.
+const OPERATION_LOCK_FILENAME: &str = ".operation.lock";
+const LOCK_RETRY: Duration = Duration::from_millis(25);
+
 /// Global content-addressed store (`store/v1`).
 #[derive(Debug, Clone)]
 pub struct Store {
     root: PathBuf,
+}
+
+/// Exclusive lease for a sequence of low-level store calls.
+///
+/// Operations in `crate::ops` and the store's maintenance methods take their
+/// own lease; do not call them while holding this one. Drop it to release the lock.
+#[derive(Debug)]
+pub struct StoreOperation<'a> {
+    store: &'a Store,
+    _file: File,
+}
+
+impl StoreOperation<'_> {
+    pub(crate) fn validate_nuke_target(&self) -> Result<()> {
+        // Inspect the terminal entry even when the input ends in a slash or `/.`.
+        let root: PathBuf = self.store.root().components().collect();
+        if is_reparse_or_symlink(&root)? {
+            return Err(WoofError::InvalidOperation(format!(
+                "cannot nuke linked store root '{}'; use the real directory path",
+                root.display()
+            )));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn nuke_contents(&self) -> Result<()> {
+        let root = self.store.root();
+        for entry in fs::read_dir(root).map_err(|e| WoofError::io(root, e))? {
+            let entry = entry.map_err(|e| WoofError::io(root, e))?;
+            if entry.file_name() != OPERATION_LOCK_FILENAME {
+                safe_remove_dir_all(&entry.path())?;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Summary returned by [`Store::prune`].
@@ -38,11 +79,43 @@ struct ProjectRef {
 }
 
 impl Store {
-    /// Open or initialize a CAS store at `root`.
+    /// Open a CAS store at `root`. Data directories are created on first use.
     pub fn open(root: PathBuf) -> Result<Self> {
-        let store = Self { root };
-        store.ensure_dirs()?;
-        Ok(store)
+        fs::create_dir_all(&root).map_err(|e| WoofError::io(&root, e))?;
+        Ok(Self { root })
+    }
+
+    fn open_lock_file(&self) -> Result<(PathBuf, File)> {
+        let path = self.root.join(OPERATION_LOCK_FILENAME);
+        let file = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(|e| WoofError::io(&path, e))?;
+        Ok((path, file))
+    }
+
+    /// Exclude other Woof commands while making a sequence of low-level store calls.
+    /// This blocks the current thread; an async caller can use [`Self::lock_operation_async`].
+    pub fn lock_operation(&self) -> Result<StoreOperation<'_>> {
+        let (path, file) = self.open_lock_file()?;
+        file.lock().map_err(|e| WoofError::io(&path, e))?;
+        Ok(StoreOperation { store: self, _file: file })
+    }
+
+    /// Asynchronously wait for the exclusive lease used by [`Self::lock_operation`].
+    /// Dropping a pending acquisition closes its handle instead of leaving a blocked worker.
+    pub async fn lock_operation_async(&self) -> Result<StoreOperation<'_>> {
+        let (path, file) = self.open_lock_file()?;
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(StoreOperation { store: self, _file: file }),
+                Err(TryLockError::WouldBlock) => tokio::time::sleep(LOCK_RETRY).await,
+                Err(TryLockError::Error(err)) => return Err(WoofError::io(&path, err)),
+            }
+        }
     }
 
     /// Resolve the default platform CAS store path (`%LOCALAPPDATA%\woof\store\v1` on Windows,
@@ -237,6 +310,7 @@ impl Store {
 
     /// Garbage-collect unreferenced blobs, unreferenced trees, stale project refs, and temp leftovers.
     pub fn prune(&self) -> Result<PruneReport> {
+        let _operation = self.lock_operation()?;
         self.ensure_dirs()?;
         let mut report = PruneReport::default();
         let mut live_blobs = BTreeSet::new();
@@ -336,12 +410,11 @@ impl Store {
         Ok(report)
     }
 
-    /// Completely wipe the entire global CAS store.
+    /// Wipe the global CAS store, keeping the lock rendezvous for existing and future waiters.
     pub fn nuke(&self) -> Result<()> {
-        if self.root.exists() {
-            safe_remove_dir_all(&self.root)?;
-        }
-        Ok(())
+        let operation = self.lock_operation()?;
+        operation.validate_nuke_target()?;
+        operation.nuke_contents()
     }
 
     fn ref_file_path(&self, canonical_project_root: &Path) -> PathBuf {

@@ -214,6 +214,12 @@ woof pack --include definitions/api-shapes.json --include definitions/luau-lsp.s
 
 Downloads stream directly to a temporary file while computing SHA-256. If the hash does not match `woof.toml`, `woof.lock`, or `SHA256SUMS`, the temporary file is deleted and the command fails. Verified files are renamed atomically into `blobs/sha256/`, extracted into `trees/sha256/`, and keyed by a canonical tree hash.
 
+Commands that use the same store coordinate through a persistent file lock. In particular,
+`woof store prune` waits for running installs and lockfile operations to register their
+references; `woof nuke --store` removes cached data but leaves the lock file in place for
+waiting processes. Start all cooperating commands with the same Woof version. This does not
+coordinate manual deletion, a different store root, or older binaries that do not take the lock.
+
 ### Project layout and Windows safety
 
 Inside a project, `woof` uses a `pnpm`-style layout:
