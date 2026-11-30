@@ -498,26 +498,19 @@ fn canonical_source_key(source: &DependencySource) -> String {
     }
 }
 
-/// Compare two tags preferring semantic version ordering (`v0.10.0` > `v0.2.0`),
-/// falling back to lexicographical ordering for non-semver tags.
+/// Prefer semantic version tags to other tags and compare them by precedence.
+/// Break ties, or compare two non-version tags, by their raw names.
 fn compare_tags(a: &str, b: &str) -> std::cmp::Ordering {
-    match (parse_semver_tuple(a), parse_semver_tuple(b)) {
-        (Some(va), Some(vb)) => va.cmp(&vb).then_with(|| a.cmp(b)),
-        _ => a.cmp(b),
-    }
-}
+    use std::cmp::Ordering;
 
-fn parse_semver_tuple(tag: &str) -> Option<(u64, u64, u64)> {
-    let clean = tag.strip_prefix('v').unwrap_or(tag);
-    let core = clean.split(['-', '+']).next()?;
-    let mut parts = core.split('.');
-    let major = parts.next()?.parse::<u64>().ok()?;
-    let minor = parts.next()?.parse::<u64>().ok()?;
-    let patch = parts.next().unwrap_or("0").parse::<u64>().ok()?;
-    if parts.next().is_some() {
-        return None;
+    let version_a = semver::Version::parse(a.strip_prefix('v').unwrap_or(a));
+    let version_b = semver::Version::parse(b.strip_prefix('v').unwrap_or(b));
+    match (version_a, version_b) {
+        (Ok(va), Ok(vb)) => va.cmp_precedence(&vb).then_with(|| a.cmp(b)),
+        (Ok(_), Err(_)) => Ordering::Greater,
+        (Err(_), Ok(_)) => Ordering::Less,
+        (Err(_), Err(_)) => a.cmp(b),
     }
-    Some((major, minor, patch))
 }
 
 fn apply_toml_sync_edits(manifest_path: &Path, edits: &[(&'static str, String, DependencySpec)]) -> Result<()> {
@@ -585,5 +578,20 @@ mod tests {
         assert_eq!(compare_tags("v0.10.0", "v0.2.0"), std::cmp::Ordering::Greater);
         assert_eq!(compare_tags("v1.0.0", "v0.99.9"), std::cmp::Ordering::Greater);
         assert_eq!(compare_tags("v0.5.0", "v0.5.0"), std::cmp::Ordering::Equal);
+    }
+
+    #[test]
+    fn release_tags_outrank_prereleases_with_the_same_version() {
+        assert!(compare_tags("v1.2.3", "v1.2.3-rc.1").is_gt());
+        assert!(compare_tags("v1.2.3-rc.10", "v1.2.3-rc.2").is_gt());
+    }
+
+    #[test]
+    fn mixed_tag_order_is_transitive() {
+        assert!(compare_tags("v2.0.0", "v1.0.0-camera").is_gt());
+        assert!(compare_tags("v10.0.0", "v2.0.0").is_gt());
+        assert!(compare_tags("v1.0.0-camera", "v15-daily").is_gt());
+        assert!(compare_tags("v10.0.0", "v15-daily").is_gt());
+        assert!(compare_tags("nightly-b", "nightly-a").is_gt());
     }
 }
