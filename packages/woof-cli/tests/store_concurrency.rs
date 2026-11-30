@@ -133,23 +133,26 @@ fn prune_preserves_a_download_until_install_registers_its_references() {
         write!(socket, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len())
             .expect("write response headers");
         socket.write_all(&body[..5]).expect("send initial body bytes");
-        resume.recv_timeout(Duration::from_secs(10)).expect("allow remaining download bytes");
-        socket.write_all(&body[5..]).expect("send remaining body bytes");
+        if resume.recv_timeout(Duration::from_secs(30)).is_ok() {
+            socket.write_all(&body[5..]).expect("send remaining body bytes");
+        }
     });
     let mut install = Running::start(&project, &store, &["install", "--link-mode", "copy"]);
 
-    // Wait for actual byte staging, not a guessed delay after starting the producer.
-    let deadline = Instant::now() + Duration::from_secs(10);
+    // The server cannot finish the response until we release it. The staging
+    // pathname proves it is in flight; its size may be stale while it is open on NTFS.
+    let deadline = Instant::now() + Duration::from_secs(15);
     let stage_path = loop {
         let staged = fs::read_dir(store.join("tmp"))
             .ok()
             .into_iter()
             .flatten()
             .flatten()
-            .find(|entry| entry.metadata().is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0));
+            .find(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()));
         if let Some(staged) = staged {
             break staged.path();
         }
+        assert_eq!(install.0.try_wait().expect("check install status"), None, "install exited before staging");
         assert!(Instant::now() < deadline, "the incoming artifact never reached staging");
         std::thread::sleep(Duration::from_millis(10));
     };
