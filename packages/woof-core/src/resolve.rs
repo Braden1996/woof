@@ -155,10 +155,20 @@ impl ResolverContext {
                 }
             }
 
-            // If already resolved, promote `direct` / `dev` flags as needed and return ID.
+            // Nested aliases belong to their parent edges. The one alias on a
+            // package node represents its root binding once promoted to direct.
             if let Some(existing) = self.resolved_by_id.get_mut(&pkg_id) {
-                if direct {
+                if direct && !existing.locked.direct {
+                    alias.clone_into(&mut existing.locked.alias);
                     existing.locked.direct = true;
+                } else if direct && existing.locked.alias != alias {
+                    return Err(WoofError::ManifestInvalid {
+                        path: manifest_path,
+                        message: format!(
+                            "direct aliases '{}' and '{alias}' both resolve to '{pkg_id}'; use the same alias for that source",
+                            existing.locked.alias
+                        ),
+                    });
                 }
                 if !dev {
                     existing.locked.dev = false;
