@@ -94,6 +94,7 @@ pub(crate) async fn resolve_project_with_lock_text(
         ctx.resolve_edge(&base_dir, &alias, &spec, true, is_dev, &mut stack).await?;
     }
 
+    mark_runtime_dependency_closure(&mut ctx.resolved_by_id);
     let mut packages: Vec<ResolvedPackage> = ctx.resolved_by_id.into_values().collect();
     for pkg in &mut packages {
         pkg.locked.package_dir = None;
@@ -169,10 +170,20 @@ impl ResolverContext {
                 }
             }
 
-            // If already resolved, promote `direct` / `dev` flags as needed and return ID.
+            // Nested aliases belong to their parent edges. The one alias on a
+            // package node represents its root binding once promoted to direct.
             if let Some(existing) = self.resolved_by_id.get_mut(&pkg_id) {
-                if direct {
+                if direct && !existing.locked.direct {
+                    alias.clone_into(&mut existing.locked.alias);
                     existing.locked.direct = true;
+                } else if direct && existing.locked.alias != alias {
+                    return Err(WoofError::ManifestInvalid {
+                        path: manifest_path,
+                        message: format!(
+                            "direct aliases '{}' and '{alias}' both resolve to '{pkg_id}'; use the same alias for that source",
+                            existing.locked.alias
+                        ),
+                    });
                 }
                 if !dev {
                     existing.locked.dev = false;
@@ -435,17 +446,40 @@ impl ResolverContext {
                 )));
             }
 
-            let all_match_locked = requests.len() == locked.artifacts.len()
-                && requests.iter().all(|req| {
-                    req.expected_sha256.as_deref().is_some_and(|exp| {
-                        locked.artifacts.iter().any(|a| a.filename == req.filename && a.sha256 == exp)
-                    })
-                });
+            // Cache identity is content-based; a requested URL is lockfile metadata.
+            // Check frozen provenance before touching the cache so cache warmth cannot
+            // hide drift or change the diagnostic.
+            if self.frozen {
+                for req in &requests {
+                    if let Some(prior) = locked.artifacts.iter().find(|artifact| artifact.filename == req.filename)
+                        && prior.url != req.url
+                    {
+                        return Err(WoofError::LockfileDrift(format!(
+                            "artifact URL for '{}' changed (run `woof install` without `--frozen`)",
+                            req.filename
+                        )));
+                    }
+                }
+            }
+
             if strip_prefix_matches
-                && all_match_locked
+                && requests.len() == locked.artifacts.len()
+                && let Some(artifacts) = requests
+                    .iter()
+                    .map(|req| {
+                        let expected = req.expected_sha256.as_deref()?;
+                        let prior =
+                            locked.artifacts.iter().find(|a| a.filename == req.filename && a.sha256 == expected)?;
+                        Some(LockedArtifact {
+                            filename: req.filename.clone(),
+                            url: req.url.clone(),
+                            sha256: prior.sha256.clone(),
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()
                 && let Some(verified_tree) = self.fetcher.store().get_verified_tree(&locked.tree_sha256)?
             {
-                return Ok((locked.artifacts.clone(), locked.tree_sha256.clone(), verified_tree));
+                return Ok((artifacts, locked.tree_sha256.clone(), verified_tree));
             }
         }
 
@@ -478,6 +512,24 @@ impl ResolverContext {
         }
 
         Ok((artifacts, tree_sha256, tree_dir))
+    }
+}
+
+// The DFS can discover a shared package under a dev edge before a later
+// runtime edge reaches it. A memoized visit promotes the node but doesn't
+// revisit its children. Apply runtime reachability once the graph is complete.
+fn mark_runtime_dependency_closure(packages: &mut BTreeMap<String, ResolvedPackage>) {
+    let mut pending: Vec<_> =
+        packages.values().filter(|pkg| pkg.locked.direct && !pkg.locked.dev).map(|pkg| pkg.locked.id.clone()).collect();
+    let mut visited = BTreeSet::new();
+
+    while let Some(id) = pending.pop() {
+        if let Some(pkg) = packages.get_mut(&id)
+            && visited.insert(id)
+        {
+            pkg.locked.dev = false;
+            pending.extend(pkg.locked.dependencies.iter().cloned());
+        }
     }
 }
 

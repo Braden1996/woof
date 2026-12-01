@@ -103,6 +103,21 @@ impl LockedPackage {
         }
     }
 
+    pub(crate) fn nested_alias_target(&self, alias: &str) -> String {
+        let mut target = format!("./{PACKAGES_DIR_NAME}/{alias}");
+        if self.uses_nested_wrapper() {
+            target.push_str("/pkg");
+        }
+        if let Some(subpath) = &self.subpath {
+            let clean = to_posix_path(Path::new(subpath));
+            if !clean.is_empty() {
+                target.push('/');
+                target.push_str(&clean);
+            }
+        }
+        target
+    }
+
     /// Returns `true` if this package should be exposed as a direct require alias in root `.luaurc`.
     pub fn exposes_root_alias(&self) -> bool {
         self.direct && (self.kind != PackageKind::Types || self.entry.is_some() || self.subpath.is_some())
@@ -166,6 +181,24 @@ impl Lockfile {
         }
         packages.sort_by(|a, b| a.id.cmp(&b.id).then_with(|| a.alias.cmp(&b.alias)));
         Self { version: LOCKFILE_VERSION, packages }
+    }
+
+    /// A new project may have no lockfile, but an existing non-file is not absence.
+    /// Check this before installing anything that depends on writing the project lock.
+    pub(crate) fn validate_project_path_kind(path: &Path) -> Result<()> {
+        let entry = match fs::symlink_metadata(path) {
+            Ok(entry) => entry,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => return Err(WoofError::io(path, err)),
+        };
+
+        if entry.is_file()
+            || (entry.is_symlink() && fs::metadata(path).map_err(|err| WoofError::io(path, err))?.is_file())
+        {
+            return Ok(());
+        }
+
+        Err(WoofError::InvalidOperation(format!("lockfile path '{}' is not a regular file", path.display())))
     }
 
     /// Load a lockfile from disk.

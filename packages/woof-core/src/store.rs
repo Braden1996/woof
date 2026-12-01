@@ -1,7 +1,8 @@
 use std::collections::BTreeSet;
-use std::fs;
+use std::fs::{self, File, TryLockError};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use directories::BaseDirs;
 use serde::{Deserialize, Serialize};
@@ -9,16 +10,56 @@ use tempfile::{NamedTempFile, TempDir};
 
 use crate::error::{Result, WoofError};
 use crate::hash::{hash_directory_tree, normalize_sha256, sha256_bytes, sha256_file};
-use crate::link::safe_remove_dir_all;
+use crate::link::{is_reparse_or_symlink, safe_remove_dir_all};
 use crate::lockfile::LOCKFILE_FILENAME;
 
 /// Environment variable overriding the global CAS store directory.
 pub const ENV_STORE_DIR: &str = "WOOF_STORE_DIR";
 
+// A rendezvous for every process accessing this root. Nuke must retain it:
+// a waiter can have the file open before it acquires the lock.
+const OPERATION_LOCK_FILENAME: &str = ".operation.lock";
+const LOCK_RETRY: Duration = Duration::from_millis(25);
+
 /// Global content-addressed store (`store/v1`).
 #[derive(Debug, Clone)]
 pub struct Store {
     root: PathBuf,
+}
+
+/// Exclusive lease for a sequence of low-level store calls.
+///
+/// Operations in `crate::ops` and the store's maintenance methods take their
+/// own lease; do not call them while holding this one. Drop it to release the lock.
+#[derive(Debug)]
+pub struct StoreOperation<'a> {
+    store: &'a Store,
+    _file: File,
+}
+
+impl StoreOperation<'_> {
+    pub(crate) fn validate_nuke_target(&self) -> Result<()> {
+        // Inspect the terminal entry even when the input ends in a slash or `/.`.
+        let root: PathBuf = self.store.root().components().collect();
+        if is_reparse_or_symlink(&root)? {
+            return Err(WoofError::InvalidOperation(format!(
+                "cannot nuke linked store root '{}'; use the real directory path",
+                root.display()
+            )));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn nuke_contents(&self) -> Result<()> {
+        let root = self.store.root();
+        for entry in fs::read_dir(root).map_err(|e| WoofError::io(root, e))? {
+            let entry = entry.map_err(|e| WoofError::io(root, e))?;
+            if entry.file_name() != OPERATION_LOCK_FILENAME {
+                safe_remove_dir_all(&entry.path())?;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Summary returned by [`Store::prune`].
@@ -38,11 +79,43 @@ struct ProjectRef {
 }
 
 impl Store {
-    /// Open or initialize a CAS store at `root`.
+    /// Open a CAS store at `root`. Data directories are created on first use.
     pub fn open(root: PathBuf) -> Result<Self> {
-        let store = Self { root };
-        store.ensure_dirs()?;
-        Ok(store)
+        fs::create_dir_all(&root).map_err(|e| WoofError::io(&root, e))?;
+        Ok(Self { root })
+    }
+
+    fn open_lock_file(&self) -> Result<(PathBuf, File)> {
+        let path = self.root.join(OPERATION_LOCK_FILENAME);
+        let file = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(|e| WoofError::io(&path, e))?;
+        Ok((path, file))
+    }
+
+    /// Exclude other Woof commands while making a sequence of low-level store calls.
+    /// This blocks the current thread; an async caller can use [`Self::lock_operation_async`].
+    pub fn lock_operation(&self) -> Result<StoreOperation<'_>> {
+        let (path, file) = self.open_lock_file()?;
+        file.lock().map_err(|e| WoofError::io(&path, e))?;
+        Ok(StoreOperation { store: self, _file: file })
+    }
+
+    /// Asynchronously wait for the exclusive lease used by [`Self::lock_operation`].
+    /// Dropping a pending acquisition closes its handle instead of leaving a blocked worker.
+    pub async fn lock_operation_async(&self) -> Result<StoreOperation<'_>> {
+        let (path, file) = self.open_lock_file()?;
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(StoreOperation { store: self, _file: file }),
+                Err(TryLockError::WouldBlock) => tokio::time::sleep(LOCK_RETRY).await,
+                Err(TryLockError::Error(err)) => return Err(WoofError::io(&path, err)),
+            }
+        }
     }
 
     /// Resolve the default platform CAS store path (`%LOCALAPPDATA%\woof\store\v1` on Windows,
@@ -215,7 +288,13 @@ impl Store {
         let record = ProjectRef { project_root: canonical_root, blobs: blobs.to_vec(), trees: trees.to_vec() };
         let payload =
             serde_json::to_vec_pretty(&record).map_err(|source| WoofError::Json { path: ref_file.clone(), source })?;
-        fs::write(&ref_file, payload).map_err(|e| WoofError::io(&ref_file, e))?;
+        // Put staging in the same directory so the publication is a rename even
+        // when a store's data directories have different mount points.
+        let refs_dir = self.refs_dir();
+        let mut staged = NamedTempFile::new_in(&refs_dir).map_err(|e| WoofError::io(&refs_dir, e))?;
+        staged.write_all(&payload).map_err(|e| WoofError::io(staged.path(), e))?;
+        staged.as_file().sync_all().map_err(|e| WoofError::io(staged.path(), e))?;
+        staged.persist(&ref_file).map_err(|e| WoofError::io(&ref_file, e.error))?;
         Ok(())
     }
 
@@ -231,38 +310,38 @@ impl Store {
 
     /// Garbage-collect unreferenced blobs, unreferenced trees, stale project refs, and temp leftovers.
     pub fn prune(&self) -> Result<PruneReport> {
+        let _operation = self.lock_operation()?;
         self.ensure_dirs()?;
         let mut report = PruneReport::default();
         let mut live_blobs = BTreeSet::new();
         let mut live_trees = BTreeSet::new();
+        let mut stale_refs = Vec::new();
 
-        // 1. Inspect project refs; prune refs whose project root or lockfile/packages disappeared.
+        // 1. Read every published reference before deleting anything. A missing
+        // or malformed record is not evidence that its artifacts are unreferenced.
         for entry_res in fs::read_dir(self.refs_dir()).map_err(|e| WoofError::io(self.refs_dir(), e))? {
             let entry = entry_res.map_err(|e| WoofError::io(self.refs_dir(), e))?;
             let path = entry.path();
-            if !path.is_file() {
+            if !is_published_ref(&path) {
                 continue;
             }
-            let Ok(raw) = fs::read_to_string(&path) else {
-                let _ = fs::remove_file(&path);
-                report.removed_stale_refs += 1;
-                continue;
-            };
-            let Ok(proj_ref) = serde_json::from_str::<ProjectRef>(&raw) else {
-                let _ = fs::remove_file(&path);
-                report.removed_stale_refs += 1;
-                continue;
-            };
+            let raw = fs::read_to_string(&path).map_err(|e| WoofError::io(&path, e))?;
+            let proj_ref: ProjectRef = serde_json::from_str(&raw).map_err(|e| {
+                WoofError::InvalidOperation(format!(
+                    "cannot prune: invalid project reference '{}': {e}; recreate the reference before retrying",
+                    path.display()
+                ))
+            })?;
 
-            let still_active = proj_ref.project_root.is_dir()
-                && (proj_ref.project_root.join(LOCKFILE_FILENAME).is_file()
-                    || proj_ref.project_root.join("luau_packages").is_dir());
-
-            if still_active {
+            if project_is_active(&proj_ref.project_root)? {
                 live_blobs.extend(proj_ref.blobs);
                 live_trees.extend(proj_ref.trees);
             } else {
-                let _ = fs::remove_file(&path);
+                stale_refs.push(path);
+            }
+        }
+        for path in stale_refs {
+            if fs::remove_file(path).is_ok() {
                 report.removed_stale_refs += 1;
             }
         }
@@ -331,18 +410,44 @@ impl Store {
         Ok(report)
     }
 
-    /// Completely wipe the entire global CAS store.
+    /// Wipe the global CAS store, keeping the lock rendezvous for existing and future waiters.
     pub fn nuke(&self) -> Result<()> {
-        if self.root.exists() {
-            safe_remove_dir_all(&self.root)?;
-        }
-        Ok(())
+        let operation = self.lock_operation()?;
+        operation.validate_nuke_target()?;
+        operation.nuke_contents()
     }
 
     fn ref_file_path(&self, canonical_project_root: &Path) -> PathBuf {
         let key = sha256_bytes(canonical_project_root.to_string_lossy().as_bytes());
         self.refs_dir().join(format!("{key}.json"))
     }
+}
+
+fn metadata_if_present(path: &Path) -> Result<Option<fs::Metadata>> {
+    match fs::metadata(path) {
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(WoofError::io(path, err)),
+    }
+}
+
+// A permissions or I/O error is not evidence that project state disappeared.
+fn project_is_active(root: &Path) -> Result<bool> {
+    if !metadata_if_present(root)?.is_some_and(|meta| meta.is_dir()) {
+        return Ok(false);
+    }
+    if metadata_if_present(&root.join(LOCKFILE_FILENAME))?.is_some_and(|meta| meta.is_file()) {
+        return Ok(true);
+    }
+    Ok(metadata_if_present(&root.join("luau_packages"))?.is_some_and(|meta| meta.is_dir()))
+}
+
+fn is_published_ref(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "json")
+        && path
+            .file_stem()
+            .and_then(std::ffi::OsStr::to_str)
+            .is_some_and(|key| key.len() == 64 && key.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 fn dir_size_bytes(path: &Path) -> u64 {

@@ -101,6 +101,61 @@ fn write_archive_dependency(project: &Path, url: &str, sha256: &str, fields: &st
 }
 
 #[tokio::test]
+async fn github_mirror_drift_is_independent_of_cache_warmth() {
+    let project = tempfile::tempdir().expect("project dir");
+    let store_dir = tempfile::tempdir().expect("store dir");
+    let store = Store::open(store_dir.path().join("warm")).expect("open warm store");
+    let root = project.path();
+    let lock_path = root.join(LOCKFILE_FILENAME);
+    let source = tempfile::tempdir().expect("source dir");
+    let old_base = format!("file://{}", source.path().to_string_lossy().replace('\\', "/"));
+    let asset = "org/lib/releases/download/v1/lib.zip";
+    let local_archive = source.path().join(asset);
+    fs::create_dir_all(local_archive.parent().expect("archive parent")).expect("create release directory");
+    let archive = build_zip_bytes(&[("src/init.luau", b"return {}\n")]);
+    let sha = sha256_hex(&archive);
+    fs::write(local_archive, archive).expect("write local archive");
+    let write_manifest = |base: &str| {
+        fs::write(
+            root.join("woof.toml"),
+            format!(
+                "[package]\nname = \"app\"\n[dependencies]\nlib = {{ github = \"org/lib\", tag = \"v1\", asset = \"lib.zip\", sha256 = \"{sha}\", github_base_url = \"{base}\" }}\n"
+            ),
+        )
+        .expect("write release manifest");
+    };
+
+    write_manifest(&old_base);
+    ops::install(root, &store, InstallOptions::default()).await.expect("install original release");
+    let original_bytes = fs::read(&lock_path).expect("read original lock");
+    let original = Lockfile::load(&lock_path).expect("load original lock");
+    let offline = InstallOptions { offline: true, ..InstallOptions::default() };
+    let frozen = InstallOptions { frozen: true, ..offline };
+
+    // A moved mirror must be detected even though no new bytes are needed and
+    // a verified CAS tree is available. No network request is permitted.
+    let new_base = "https://mirror.example.invalid";
+    write_manifest(new_base);
+    let blob_only = Store::open(store_dir.path().join("blob-only")).expect("open second store");
+    let cached_blob = blob_only.blob_path(&sha);
+    fs::create_dir_all(cached_blob.parent().expect("blob parent")).expect("create blob parent");
+    fs::copy(store.blob_path(&sha), &cached_blob).expect("seed blob-only cache");
+    let empty = Store::open(store_dir.path().join("empty")).expect("open empty store");
+    for cache in [&store, &blob_only, &empty] {
+        let err = ops::install(root, cache, frozen).await.expect_err("frozen must reject mirror drift");
+        assert!(matches!(err, WoofError::LockfileDrift(message) if message.contains("artifact URL")));
+        assert_eq!(fs::read(&lock_path).expect("read preserved lock"), original_bytes);
+    }
+
+    ops::install(root, &store, offline).await.expect("update mirror without downloading");
+    let updated = Lockfile::load(&lock_path).expect("load updated lock");
+    assert_eq!(updated.packages[0].artifacts[0].url, format!("{new_base}/{asset}"));
+    assert_eq!(updated.packages[0].tree_sha256, original.packages[0].tree_sha256);
+    assert_eq!(updated.packages[0].artifacts[0].sha256, original.packages[0].artifacts[0].sha256);
+    ops::install(root, &store, frozen).await.expect("frozen now accepts the updated mirror");
+}
+
+#[tokio::test]
 async fn changing_strip_prefix_reextracts_cached_archive_in_both_directions() {
     let project = tempfile::tempdir().expect("project dir");
     let store_dir = tempfile::tempdir().expect("store dir");
@@ -523,6 +578,79 @@ async fn zip_slip_archive_rejected_during_install() {
 }
 
 #[tokio::test]
+async fn linked_transitive_local_package_has_a_checkable_slot() {
+    let project = tempfile::tempdir().expect("project dir");
+    let store_dir = tempfile::tempdir().expect("store dir");
+    let store = Store::open(store_dir.path().to_path_buf()).expect("open store");
+    let root = project.path();
+    fs::create_dir(root.join("parent")).expect("parent dir");
+    fs::create_dir(root.join("leaf")).expect("leaf dir");
+    fs::write(root.join("woof.toml"), "[package]\nname = \"app\"\n[dependencies]\nparent = { path = \"parent\" }\n")
+        .expect("root manifest");
+    fs::write(
+        root.join("parent/woof.toml"),
+        "[package]\nname = \"parent\"\n[dependencies]\nleaf = { path = \"../leaf\" }\n",
+    )
+    .expect("parent manifest");
+    let leaf = root.join("leaf/init.luau");
+
+    for mode in [LinkMode::Auto, LinkMode::Hardlink] {
+        fs::write(&leaf, "return 1\n").expect("local module");
+        let opts = InstallOptions { offline: true, link_mode: mode, ..InstallOptions::default() };
+        ops::install(root, &store, opts).await.expect("install local transitive dependency");
+        ops::check(root, &store).await.expect("a successful install must check");
+        let lock = Lockfile::load(&root.join(LOCKFILE_FILENAME)).expect("load lock");
+        let item = lock.find_by_id("path:leaf").expect("transitive leaf");
+        let installed_leaf = root.join(item.effective_package_dir());
+        assert!(is_reparse_or_symlink(&installed_leaf).expect("inspect installed leaf link"));
+        assert_eq!(
+            fs::canonicalize(&installed_leaf).expect("canonical slot"),
+            fs::canonicalize(root.join("leaf")).expect("canonical source")
+        );
+        assert!(!root.join("luau_packages/leaf").exists(), "must not expose a root alias");
+        fs::write(&leaf, "return 2\n").expect("edit the actual local module");
+        let err = ops::check(root, &store).await.expect_err("check must notice a changed local tree");
+        assert!(matches!(err, WoofError::LockfileDrift(_)));
+        ops::clean(root, &store).expect("clean linked install");
+        assert!(!installed_leaf.exists());
+        assert_eq!(fs::read_to_string(&leaf).expect("read untouched source"), "return 2\n");
+    }
+}
+
+#[tokio::test]
+async fn conflicting_transitive_local_slots_do_not_modify_the_sources() {
+    let project = tempfile::tempdir().expect("project dir");
+    let store_dir = tempfile::tempdir().expect("store dir");
+    let store = Store::open(store_dir.path().to_path_buf()).expect("open store");
+    let root = project.path();
+    fs::write(
+        root.join("woof.toml"),
+        "[package]\nname = \"app\"\n[dependencies]\na = { path = \"a\" }\nb = { path = \"b\" }\n",
+    )
+    .expect("root manifest");
+    for parent in ["a", "b"] {
+        let dir = root.join(parent);
+        fs::create_dir_all(dir.join("leaf")).expect("create local dirs");
+        fs::write(dir.join("leaf/init.luau"), "return {}\n").expect("same content");
+        fs::write(
+            dir.join("woof.toml"),
+            format!("[package]\nname = \"{parent}\"\n[dependencies]\nleaf = {{ path = \"leaf\" }}\n"),
+        )
+        .expect("parent manifest");
+    }
+
+    let err = ops::install(root, &store, InstallOptions { offline: true, ..InstallOptions::default() })
+        .await
+        .expect_err("distinct sources cannot both own the linked slot");
+    assert!(matches!(err, WoofError::InvalidOperation(message) if message.contains("virtual slot")));
+    assert!(!root.join(LOCKFILE_FILENAME).exists());
+    ops::clean(root, &store).expect("remove partial package tree");
+    for src in ["a/leaf/init.luau", "b/leaf/init.luau"] {
+        assert_eq!(fs::read_to_string(root.join(src)).expect("preserved local source"), "return {}\n");
+    }
+}
+
+#[tokio::test]
 async fn windows_junction_safe_local_dep_install_clean_and_store_prune() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let store = Store::open(tmp.path().join("store")).expect("open store");
@@ -675,24 +803,137 @@ fn cli_binary_init_and_store_path_smoke_test() {
 }
 
 #[tokio::test]
+async fn a_direct_alias_takes_precedence_over_the_first_transitive_alias() {
+    let project = tempfile::tempdir().expect("project dir");
+    let store_dir = tempfile::tempdir().expect("store dir");
+    let store = Store::open(store_dir.path().to_path_buf()).expect("open store");
+    let options = InstallOptions { offline: true, ..InstallOptions::default() };
+    let root = project.path();
+    for name in ["parent", "leaf"] {
+        fs::create_dir(root.join(name)).expect("create local package");
+    }
+    fs::write(root.join("leaf/init.luau"), "return {}\n").expect("leaf module");
+    fs::write(
+        root.join("parent/woof.toml"),
+        "[package]\nname = \"parent\"\n[dependencies]\ninner_leaf = { path = \"../leaf\" }\n",
+    )
+    .expect("parent manifest");
+
+    for parent_alias in ["a_parent", "zz_parent"] {
+        fs::write(
+            root.join("woof.toml"),
+            format!("[package]\nname = \"app\"\n[dependencies]\n{parent_alias} = {{ path = \"parent\" }}\nz_leaf = {{ path = \"leaf\" }}\n"),
+        )
+        .expect("root manifest");
+        let report = ops::install(root, &store, options).await.expect("install local diamond");
+        let lock = Lockfile::load(&root.join(LOCKFILE_FILENAME)).expect("load lockfile");
+        let leaf = lock.find_by_id("path:leaf").expect("leaf in lockfile");
+        let parent = lock.find_by_id("path:parent").expect("parent in lockfile");
+        assert!(leaf.direct);
+        assert_eq!(leaf.alias, "z_leaf");
+        assert_eq!(parent.dependency_aliases.get("inner_leaf").map(String::as_str), Some("path:leaf"));
+        assert!(root.join("luau_packages/z_leaf/init.luau").is_file());
+        assert!(!root.join("luau_packages/inner_leaf").exists());
+        assert_eq!(report.graph.aliases.get("z_leaf").map(String::as_str), Some("./luau_packages/z_leaf"));
+        assert!(!report.graph.aliases.contains_key("inner_leaf"));
+        let luaurc: serde_json::Value =
+            serde_json::from_slice(&fs::read(root.join(".luaurc")).expect("read .luaurc")).expect("parse .luaurc");
+        assert_eq!(luaurc["aliases"]["z_leaf"], "./luau_packages/z_leaf");
+        assert!(luaurc["aliases"].get("inner_leaf").is_none());
+        ops::check(root, &store).await.expect("verify promoted install");
+    }
+}
+
+#[tokio::test]
+async fn distinct_top_level_aliases_for_one_package_fail_before_replacing_install() {
+    let project = tempfile::tempdir().expect("project dir");
+    let store_dir = tempfile::tempdir().expect("store dir");
+    let store = Store::open(store_dir.path().to_path_buf()).expect("open store");
+    let options = InstallOptions { offline: true, ..InstallOptions::default() };
+    let root = project.path();
+    fs::create_dir(root.join("dep")).expect("create local package");
+    fs::write(root.join("dep/init.luau"), "return {}\n").expect("module");
+    fs::write(root.join("woof.toml"), "[package]\nname = \"app\"\n[dependencies]\nkeep = { path = \"dep\" }\n")
+        .expect("first manifest");
+    ops::install(root, &store, options).await.expect("install one alias");
+    let installed_lock = root.join(PACKAGES_DIR_NAME).join(INSTALLED_LOCK_FILENAME);
+    let original = fs::read(&installed_lock).expect("read installed lock");
+    let luaurc_path = root.join(".luaurc");
+    let original_config = fs::read(&luaurc_path).expect("read original .luaurc");
+
+    fs::write(
+        root.join("woof.toml"),
+        "[package]\nname = \"app\"\n[dependencies]\nkeep = { path = \"dep\" }\nnew = { path = \"dep\" }\n",
+    )
+    .expect("manifest with ambiguous aliases");
+    let err = ops::install(root, &store, options).await.expect_err("cannot silently drop a direct alias");
+    assert!(matches!(err, WoofError::ManifestInvalid { message, .. }
+        if message.contains("path:dep") && message.contains("'keep'") && message.contains("'new'")));
+    assert_eq!(fs::read(&installed_lock).expect("read preserved installed lock"), original);
+    assert_eq!(fs::read(luaurc_path).expect("read preserved .luaurc"), original_config);
+    assert!(root.join("luau_packages/keep/init.luau").is_file());
+    assert!(!root.join("luau_packages/new").exists());
+}
+
+#[tokio::test]
+async fn workspace_members_can_share_one_direct_alias() {
+    let project = tempfile::tempdir().expect("project dir");
+    let store_dir = tempfile::tempdir().expect("store dir");
+    let store = Store::open(store_dir.path().to_path_buf()).expect("open store");
+    let root = project.path();
+    fs::create_dir(root.join("dep")).expect("dependency directory");
+    fs::write(root.join("dep/init.luau"), "return {}\n").expect("module");
+    fs::write(root.join("woof.toml"), "[workspace]\nmembers = [\"members/*\"]\n").expect("workspace manifest");
+    for member in ["a", "b"] {
+        let dir = root.join("members").join(member);
+        fs::create_dir_all(&dir).expect("member directory");
+        fs::write(
+            dir.join("woof.toml"),
+            format!("[package]\nname = \"{member}\"\n[dependencies]\nshared = {{ path = \"../../dep\" }}\n"),
+        )
+        .expect("member manifest");
+    }
+    let report = ops::install(root, &store, InstallOptions { offline: true, ..InstallOptions::default() })
+        .await
+        .expect("members can use the same alias");
+    assert_eq!(report.direct_count, 1);
+    assert_eq!(report.graph.aliases.get("shared").map(String::as_str), Some("./luau_packages/shared"));
+    ops::check(root, &store).await.expect("verify shared alias");
+}
+
+#[tokio::test]
 async fn transitive_deps_emit_nested_luaurc_and_pass_integrity_check() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let project_dir = tmp.path().join("app");
     let store_dir = tmp.path().join("store");
     fs::create_dir_all(&project_dir).expect("mkdir app");
 
-    // Package B (leaf)
+    let tail_zip = build_zip_bytes(&[("tail-1.0.0/src/init.luau", b"return { value = 42 }\n")]);
+    let tail_sha = sha256_hex(&tail_zip);
+    let tail_server = MockHttpServer::start(BTreeMap::from([
+        ("/org/tail/releases/download/v1.0.0/tail-1.0.0.zip".to_owned(), tail_zip),
+        (
+            "/org/tail/releases/download/v1.0.0/SHA256SUMS".to_owned(),
+            format!("{tail_sha}  tail-1.0.0.zip\n").into_bytes(),
+        ),
+    ]))
+    .await;
+
+    let leaf_manifest = format!(
+        "[package]\nname = \"leaf\"\nversion = \"1.0.0\"\n[dependencies]\n         tail = {{ github = \"org/tail\", tag = \"v1.0.0\", asset = \"tail-1.0.0.zip\", subpath = \"src\", strip_prefix = true, github_base_url = \"{}\" }}\n",
+        tail_server.base_url
+    );
     let leaf_zip = build_zip_bytes(&[
-        ("leaf-1.0.0/src/init.luau", b"return { value = 42 }\n"),
-        ("leaf-1.0.0/woof.toml", b"[package]\nname = \"leaf\"\nversion = \"1.0.0\"\n"),
+        ("leaf-1.0.0/src/init.luau", b"return require(\"@tail\")\n"),
+        ("leaf-1.0.0/woof.toml", leaf_manifest.as_bytes()),
     ]);
     let leaf_sha = sha256_hex(&leaf_zip);
 
     // Start mock server first so pkg A's manifest can point to its base_url.
     let mut routes = BTreeMap::new();
-    routes.insert("/org/leaf/releases/download/v1.0.0/leaf-1.0.0.zip".to_owned(), leaf_zip);
+    routes.insert("/org/zleaf/releases/download/v1.0.0/leaf-1.0.0.zip".to_owned(), leaf_zip);
     routes.insert(
-        "/org/leaf/releases/download/v1.0.0/SHA256SUMS".to_owned(),
+        "/org/zleaf/releases/download/v1.0.0/SHA256SUMS".to_owned(),
         format!("{leaf_sha}  leaf-1.0.0.zip\n").into_bytes(),
     );
     let leaf_server = MockHttpServer::start(routes).await;
@@ -701,7 +942,7 @@ async fn transitive_deps_emit_nested_luaurc_and_pass_integrity_check() {
     let pkg_a_toml = format!(
         "[package]\nname = \"mid\"\nversion = \"1.0.0\"\n\n\
          [dependencies]\n\
-         inner_leaf = {{ github = \"org/leaf\", tag = \"v1.0.0\", asset = \"leaf-1.0.0.zip\", subpath = \"src\", strip_prefix = true, github_base_url = \"{}\" }}\n",
+         inner_leaf = {{ github = \"org/zleaf\", tag = \"v1.0.0\", asset = \"leaf-1.0.0.zip\", subpath = \"src\", strip_prefix = true, github_base_url = \"{}\" }}\n",
         leaf_server.base_url
     );
     let mid_zip = build_zip_bytes(&[
@@ -729,20 +970,20 @@ async fn transitive_deps_emit_nested_luaurc_and_pass_integrity_check() {
     )
     .expect("write root woof.toml");
 
-    let store = Store::open(store_dir).expect("open store");
+    let store = Store::open(store_dir.clone()).expect("open store");
     let report = ops::install(&project_dir, &store, InstallOptions::default()).await.expect("install");
-    assert_eq!(report.package_count, 2);
+    assert_eq!(report.package_count, 3);
     assert_eq!(report.direct_count, 1);
 
     // Direct package `mid` has nested deps so it uses `<slot>/pkg/` with `.luaurc` above `pkg/`.
     assert!(project_dir.join("luau_packages/mid/pkg/src/init.luau").is_file());
-    assert!(project_dir.join("luau_packages/mid/luau_packages/inner_leaf/src/init.luau").is_file());
+    assert!(project_dir.join("luau_packages/mid/luau_packages/inner_leaf/pkg/src/init.luau").is_file());
 
     let nested_luaurc: serde_json::Value = serde_json::from_str(
         &fs::read_to_string(project_dir.join("luau_packages/mid/.luaurc")).expect("read nested .luaurc"),
     )
     .expect("parse nested .luaurc");
-    assert_eq!(nested_luaurc["aliases"]["inner_leaf"], "./luau_packages/inner_leaf/src");
+    assert_eq!(nested_luaurc["aliases"]["inner_leaf"], "./luau_packages/inner_leaf/pkg/src");
 
     let root_luaurc: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(project_dir.join(".luaurc")).expect("read root .luaurc"))
@@ -759,7 +1000,7 @@ async fn transitive_deps_emit_nested_luaurc_and_pass_integrity_check() {
 
     // Integrity check passes on transitive packages (untouched CAS tree under `pkg/`).
     let checked = ops::check(&project_dir, &store).await.expect("woof check passes");
-    assert_eq!(checked.verified_packages, 2);
+    assert_eq!(checked.verified_packages, 3);
 
     // Tampering with `luau_packages/.woof.lock` fails `woof check`.
     fs::write(project_dir.join(PACKAGES_DIR_NAME).join(INSTALLED_LOCK_FILENAME), "# drifted\n")
@@ -768,6 +1009,28 @@ async fn transitive_deps_emit_nested_luaurc_and_pass_integrity_check() {
 
     mid_server.stop();
     leaf_server.stop();
+    tail_server.stop();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_woof"))
+        .arg("--manifest-dir")
+        .arg(&project_dir)
+        .arg("--store-dir")
+        .arg(&store_dir)
+        .args(["install", "--offline", "--frozen", "--link-mode", "copy"])
+        .output()
+        .expect("run copy install CLI");
+    assert!(output.status.success(), "copy install: {}", String::from_utf8_lossy(&output.stderr));
+    let copied_mid = project_dir.join("luau_packages/mid");
+    assert!(!is_reparse_or_symlink(&copied_mid).expect("inspect copy"));
+    let copied_leaf = copied_mid.join("luau_packages/inner_leaf");
+    assert!(copied_leaf.join("pkg/src/init.luau").is_file(), "mid's alias must point at its copied dependency");
+    assert!(!is_reparse_or_symlink(&copied_leaf).expect("inspect copied dependency"));
+    let copied_luaurc: serde_json::Value =
+        serde_json::from_slice(&fs::read(copied_leaf.join(".luaurc")).expect("read leaf aliases"))
+            .expect("parse leaf aliases");
+    assert_eq!(copied_luaurc["aliases"]["tail"], "./luau_packages/tail/src");
+    assert!(copied_leaf.join("luau_packages/tail/src/init.luau").is_file(), "child wrapper must include grandchild");
+    ops::check(&project_dir, &store).await.expect("copy layout integrity");
 }
 
 #[test]

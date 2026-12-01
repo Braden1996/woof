@@ -50,7 +50,7 @@ Prebuilt binaries are published on [GitHub Releases](https://github.com/Braden19
 Linux and macOS:
 
 ```sh
-curl -fsSL https://github.com/Braden1996/woof/releases/download/v0.3.2/install.sh | sh
+curl -fsSL https://github.com/Braden1996/woof/releases/download/v0.3.3/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 woof --version
 ```
@@ -58,7 +58,7 @@ woof --version
 Windows (PowerShell):
 
 ```powershell
-irm https://github.com/Braden1996/woof/releases/download/v0.3.2/install.ps1 | iex
+irm https://github.com/Braden1996/woof/releases/download/v0.3.3/install.ps1 | iex
 $env:Path = "$env:LOCALAPPDATA\woof\bin;$env:Path"
 woof --version
 ```
@@ -130,6 +130,8 @@ This creates:
 - **`woof.lock`** — Canonical lockfile recording exact URLs, artifact SHA-256 hashes, extracted tree hashes, resolved package/alias paths, `.d.luau` definitions, and transitive edges. Commit this file.
 - **`luau_packages/`** — Materialized packages linked from the global cache (with a hidden `luau_packages/.woof.lock` install receipt matching `woof.lock`). Add this directory to `.gitignore`.
 - **`.luaurc`** — Updated with `@alias` entries for direct library dependencies (type-only packages stay out of require aliases and go to `definitions` instead).
+
+Use one direct alias per package source across the root manifest and workspace members. The same source can still be referenced under a different name by a transitive dependency.
 
 ### 3. CI and offline installs
 
@@ -212,6 +214,12 @@ woof pack --include definitions/api-shapes.json --include definitions/luau-lsp.s
 
 Downloads stream directly to a temporary file while computing SHA-256. If the hash does not match `woof.toml`, `woof.lock`, or `SHA256SUMS`, the temporary file is deleted and the command fails. Verified files are renamed atomically into `blobs/sha256/`, extracted into `trees/sha256/`, and keyed by a canonical tree hash.
 
+Commands that use the same store coordinate through a persistent file lock. In particular,
+`woof store prune` waits for running installs and lockfile operations to register their
+references; `woof nuke --store` removes cached data but leaves the lock file in place for
+waiting processes. Start all cooperating commands with the same Woof version. This does not
+coordinate manual deletion, a different store root, or older binaries that do not take the lock.
+
 ### Project layout and Windows safety
 
 Inside a project, `woof` uses a `pnpm`-style layout:
@@ -264,20 +272,20 @@ Run it locally:
 cargo bench -p woof-core --bench core_bench
 ```
 
-Baseline medians for `woof v0.3.2` on Windows 11 (NTFS, AMD Ryzen 9 9950X3D, release profile, measured 2026-11-30):
+Criterion medians for `woof v0.3.3` (`54f53bc`) on Windows 11 (NTFS, AMD Ryzen 9 9950X3D, release profile, measured 2026-11-30):
 
-| Benchmark                             |   Median | Notes                                             |
-| ------------------------------------- | -------: | ------------------------------------------------- |
-| `hash_directory_tree/10`              |   336 µs | 10 Luau files, canonical tree SHA-256             |
-| `hash_directory_tree/100`             |  2.65 ms | 100 Luau files                                    |
-| `hash_directory_tree/300`             |  8.76 ms | 300 Luau files                                    |
-| `sha256_file_1mb`                     |   449 µs | Streaming 64 KiB buffer (~2.23 GB/s)              |
-| `parse_sha256sums_50`                 |  7.72 µs | 50-line `SHA256SUMS` file                         |
-| `extract_zip_safe_50_files`           |  21.1 ms | Pre-pass security validation + bounded extraction |
-| `materialize_tree_100_files/hardlink` |  43.5 ms | Zero extra disk bytes on NTFS                     |
-| `materialize_tree_100_files/copy`     |  74.3 ms | Full physical copy baseline (~1.71× slower)       |
-| `lockfile_serialize_50_pkgs`          |   446 µs | Canonical sorted TOML output                      |
-| `lockfile_parse_50_pkgs`              |   481 µs | Parse + canonicalize 50 locked packages           |
+| Benchmark                               |   Median | Notes                                                |
+| --------------------------------------- | -------: | ---------------------------------------------------- |
+| `hash_directory_tree/10`                |   916 µs | 10 Luau files, canonical tree SHA-256                |
+| `hash_directory_tree/100`               |  8.19 ms | 100 Luau files                                       |
+| `hash_directory_tree/300`               |    22 ms | 300 Luau files                                       |
+| `sha256_file_1mb`                       |   855 µs | Streaming 64 KiB buffer (~1.23 GB/s)                 |
+| `parse_sha256sums_50`                   |    18 µs | 50-line `SHA256SUMS` file                            |
+| `extract_zip_safe_50_files`             |  45.7 ms | Pre-pass security validation + bounded extraction    |
+| `materialize_tree_100_files/hardlink`   |  87.5 ms | Zero extra disk bytes on NTFS                        |
+| `materialize_tree_100_files/copy`       |   296 ms | Full physical copy baseline (~3.38× the hardlink time) |
+| `lockfile_serialize_50_pkgs`            |   1.8 ms | Canonical sorted TOML output                         |
+| `lockfile_parse_50_pkgs`                |   1.7 ms | Parse + canonicalize 50 locked packages              |
 
 ---
 
