@@ -12,7 +12,7 @@ use crate::link::{LinkMode, PACKAGES_DIR_NAME, materialize_project, safe_remove_
 use crate::lint::{LintReport, SyncReport, lint_workspace, sync_workspace};
 use crate::lockfile::{INSTALLED_LOCK_FILENAME, LOCKFILE_FILENAME, LockedPackage, Lockfile};
 use crate::manifest::{MANIFEST_FILENAME, Manifest, PackageKind, TargetRuntime};
-use crate::resolve::{ResolveOptions, resolve_project};
+use crate::resolve::{ResolveOptions, resolve_project, resolve_project_with_lock_text};
 use crate::store::{PruneReport, Store};
 
 mod installed_layout;
@@ -125,7 +125,7 @@ pub async fn install(project_root: &Path, store: &Store, options: InstallOptions
     }
     let fetcher = Fetcher::new(store.clone(), options.offline)?;
 
-    let resolution = resolve_project(
+    let (resolution, frozen_lock_text) = resolve_project_with_lock_text(
         project_root,
         &manifest,
         &fetcher,
@@ -174,14 +174,15 @@ pub async fn install(project_root: &Path, store: &Store, options: InstallOptions
         validate_package_paths(&package.resolved.locked, &project_root.join(&package.package_rel_dir))?;
     }
 
-    // Write lockfile unless `--frozen`.
-    if !options.frozen {
+    // Stamp the receipt with the exact lockfile text we validated or just generated.
+    if let Some(text) = frozen_lock_text {
+        Lockfile::write_installed_text(project_root, &text)?;
+    } else {
         let lock_path = project_root.join(LOCKFILE_FILENAME);
         resolution.lockfile.write(&lock_path)?;
+        resolution.lockfile.write_installed(project_root)?;
     }
 
-    // Stamp `luau_packages/.woof.lock` (exact canonical copy of `woof.lock`) and sync `.luaurc`.
-    resolution.lockfile.write_installed(project_root)?;
     let graph = build_graph(&manifest, &materialized);
     let luaurc_updated = luaurc.map(PreparedLuaurc::write).transpose()?;
 

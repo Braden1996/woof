@@ -2165,7 +2165,7 @@ dependencies = [
 
 [[package]]
 name = "woof-cli"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "anyhow",
  "clap",
@@ -2180,7 +2180,7 @@ dependencies = [
 
 [[package]]
 name = "woof-core"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "criterion",
  "directories",
