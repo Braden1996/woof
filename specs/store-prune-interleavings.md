@@ -11,7 +11,7 @@ garbage collector. This model abstracts one artifact:
 | Mark | `Store::prune` reads project reference files and collects live digests |
 | Sweep | Prune removes unmarked blobs and trees and iterates the staging directory |
 
-TLC finds two independent failures of the current order:
+TLC finds two independent failures of the former uncoordinated order:
 
 - A producer begins staging and prune removes the staging entry.
 - A producer commits to the cache, then prune marks and sweeps before the
@@ -19,14 +19,12 @@ TLC finds two independent failures of the current order:
 
 The corrected model treats in-flight artifacts as protected across materialization,
 publication, and reference registration and checks both invariants without a
-violation in nine distinct states. This is a protocol requirement, not an
-implementation. A lock limited to a single rename would not cover the gap;
+violation in nine distinct states. Woof now holds a shared store operation lock across these steps. A lock limited to a single rename would not cover the gap;
 coordination needs to span marking/sweeping and the producer's full lifetime or
 supply equivalent leases with a fresh liveness check.
 
 The model does not cover garbage-collection progress, crash recovery, separate
-store versions, or simultaneous materialization to the same project. No
-production changes are included.
+store versions, or simultaneous materialization to the same project.
 
 Run from this directory with `TLC_JAR` pointing to a local `tla2tools.jar`:
 
