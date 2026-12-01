@@ -8,6 +8,7 @@ use serde_json::{Map, Value};
 use crate::error::{Result, WoofError};
 use crate::hash::to_posix_path;
 use crate::link::{MaterializedPackage, PACKAGES_DIR_NAME};
+use crate::lockfile::Lockfile;
 use crate::manifest::{LuaurcConfig, Manifest, PackageKind, TargetRuntime};
 
 /// Machine-readable graph emitted inside `luau_packages/` for Sergeant, `luau-lsp`, and `darklua`.
@@ -212,6 +213,38 @@ pub(crate) fn prepare_luaurc(
         .map_err(|source| WoofError::Json { path: luaurc_path.clone(), source })?;
     rendered.push('\n');
     Ok(Some(PreparedLuaurc { path: luaurc_path, contents: rendered }))
+}
+
+pub(crate) fn check_luaurc_aliases(
+    project_root: &Path,
+    config: &LuaurcConfig,
+    lockfile: &Lockfile,
+    errors: &mut Vec<String>,
+) {
+    if !config.sync {
+        return;
+    }
+    let expected = lockfile.managed_aliases();
+    if expected.is_empty() {
+        return;
+    }
+    let path = resolve_luaurc_path(project_root, config);
+    let root = match read_luaurc_object(&path) {
+        Ok(root) => root,
+        Err(err) => {
+            errors.push(err.to_string());
+            return;
+        }
+    };
+    let aliases = root.get("aliases").and_then(Value::as_object);
+    for (alias, target) in &expected {
+        if aliases.and_then(|map| map.get(alias)).and_then(Value::as_str) != Some(target.as_str()) {
+            errors.push(format!(
+                "woof-managed alias '{alias}' in '{}' must point to '{target}' (run `woof install --frozen`)",
+                path.display()
+            ));
+        }
+    }
 }
 
 /// Remove `woof`-managed aliases from `.luaurc` during `woof clean` / `woof nuke`.
