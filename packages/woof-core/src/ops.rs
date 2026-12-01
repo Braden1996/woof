@@ -3,7 +3,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::emit::{
-    PreparedLuaurc, WoofGraph, build_graph, prepare_luaurc, prune_luaurc_managed_aliases, read_existing_graph,
+    PreparedLuaurc, WoofGraph, build_graph, check_luaurc_aliases, prepare_luaurc, prune_luaurc_managed_aliases,
+    read_existing_graph,
 };
 use crate::error::{Result, WoofError};
 use crate::fetch::Fetcher;
@@ -201,7 +202,7 @@ pub async fn install(project_root: &Path, store: &Store, options: InstallOptions
 }
 
 /// Verify `woof.lock` matches `woof.toml`, verify `luau_packages/.woof.lock` matches `woof.lock`,
-/// and verify materialized trees and generated nested aliases inside `luau_packages/`.
+/// and verify materialized trees and Woof-managed root and nested aliases.
 pub async fn check(project_root: &Path, store: &Store) -> Result<CheckReport> {
     let _operation = store.lock_operation_async().await?;
     let manifest = Manifest::load(&project_root.join(MANIFEST_FILENAME))?;
@@ -260,6 +261,7 @@ pub async fn check(project_root: &Path, store: &Store) -> Result<CheckReport> {
         }
     }
 
+    check_luaurc_aliases(project_root, &manifest.luaurc, &lockfile, &mut errors);
     installed_layout::check_nested_layout(project_root, &lockfile, &mut errors);
 
     if !errors.is_empty() {

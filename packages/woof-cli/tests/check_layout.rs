@@ -87,3 +87,51 @@ fn check_validates_nested_aliases_and_materialized_edge_payloads() {
     fs::write(&file, b"return 100\n").expect("modify copied payload without touching CAS");
     expect_failure("a drifted nested copy");
 }
+
+#[test]
+fn check_validates_only_woof_managed_aliases_in_the_configured_root_file() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project = tmp.path().join("app");
+    let store = tmp.path().join("store");
+    fs::create_dir(&project).expect("mkdir project");
+    let lib = archive(tmp.path(), "lib", &[("init.luau", b"return 42\n")]);
+    let manifest =
+        format!("[package]\nname = \"app\"\n[dependencies]\nlib = {lib}\n[luaurc]\npath = \"root.luaurc\"\n");
+    fs::write(project.join("woof.toml"), &manifest).expect("write project manifest");
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_woof"))
+            .arg("--manifest-dir")
+            .arg(&project)
+            .arg("--store-dir")
+            .arg(&store)
+            .args(args)
+            .output()
+            .expect("run CLI")
+    };
+    let install = run(&["install", "--offline"]);
+    assert!(install.status.success(), "install: {}", String::from_utf8_lossy(&install.stderr));
+
+    let config = project.join("root.luaurc");
+    let original = fs::read(&config).expect("remember generated aliases");
+    assert!(run(&["check"]).status.success(), "untouched install should check");
+    let check_fails = || {
+        let out = run(&["check"]);
+        assert!(!out.status.success(), "check accepted drifted root aliases");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("root.luaurc") && stderr.contains("lib"), "{stderr}");
+    };
+    fs::write(&config, r#"{"aliases":{"lib":"./moved"}}"#).expect("redirect root alias");
+    check_fails();
+    fs::remove_file(&config).expect("remove root alias file");
+    check_fails();
+    let mut aliases: serde_json::Value = serde_json::from_slice(&original).expect("decode generated aliases");
+    aliases["aliases"]["custom"] = serde_json::json!("./unmanaged");
+    fs::write(&config, serde_json::to_vec(&aliases).expect("encode aliases")).expect("write unrelated alias");
+    assert!(run(&["check"]).status.success(), "unmanaged alias should not affect check");
+
+    fs::write(project.join("woof.toml"), format!("{manifest}sync = false\n")).expect("disable alias syncing");
+    assert!(run(&["install", "--offline"]).status.success(), "install with syncing disabled");
+    fs::remove_file(config).expect("remove disabled alias file");
+    let out = run(&["check"]);
+    assert!(out.status.success(), "check with syncing disabled: {}", String::from_utf8_lossy(&out.stderr));
+}
