@@ -19,7 +19,8 @@ TLC finds two independent failures of the former uncoordinated order:
 
 The corrected model treats in-flight artifacts as protected across materialization,
 publication, and reference registration and checks both invariants without a
-violation in nine distinct states. Woof now holds a shared store operation lock across these steps. A lock limited to a single rename would not cover the gap;
+violation in nine distinct states. Woof now holds a shared store operation lock across these steps.
+A lock limited to a single rename would not cover the gap;
 coordination needs to span marking/sweeping and the producer's full lifetime or
 supply equivalent leases with a fresh liveness check.
 
