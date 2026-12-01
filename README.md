@@ -50,7 +50,7 @@ Prebuilt binaries are published on [GitHub Releases](https://github.com/Braden19
 Linux and macOS:
 
 ```sh
-curl -fsSL https://github.com/Braden1996/woof/releases/download/v0.3.3/install.sh | sh
+curl -fsSL https://github.com/Braden1996/woof/releases/latest/download/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 woof --version
 ```
@@ -58,7 +58,7 @@ woof --version
 Windows (PowerShell):
 
 ```powershell
-irm https://github.com/Braden1996/woof/releases/download/v0.3.3/install.ps1 | iex
+irm https://github.com/Braden1996/woof/releases/latest/download/install.ps1 | iex
 $env:Path = "$env:LOCALAPPDATA\woof\bin;$env:Path"
 woof --version
 ```
@@ -272,20 +272,20 @@ Run it locally:
 cargo bench -p woof-core --bench core_bench
 ```
 
-Criterion medians for `woof v0.3.3` (`54f53bc`) on Windows 11 (NTFS, AMD Ryzen 9 9950X3D, release profile, measured 2026-11-30):
+Criterion medians for woof v0.3.4 (source revision 20e30c2), measured 2026-12-01 on Windows 11 with NTFS and an AMD Ryzen 9 9950X3D. The run used the release profile and 100 samples per benchmark.
 
 | Benchmark                               |   Median | Notes                                                |
 | --------------------------------------- | -------: | ---------------------------------------------------- |
-| `hash_directory_tree/10`                |   916 µs | 10 Luau files, canonical tree SHA-256                |
-| `hash_directory_tree/100`               |  8.19 ms | 100 Luau files                                       |
-| `hash_directory_tree/300`               |    22 ms | 300 Luau files                                       |
-| `sha256_file_1mb`                       |   855 µs | Streaming 64 KiB buffer (~1.23 GB/s)                 |
-| `parse_sha256sums_50`                   |    18 µs | 50-line `SHA256SUMS` file                            |
-| `extract_zip_safe_50_files`             |  45.7 ms | Pre-pass security validation + bounded extraction    |
-| `materialize_tree_100_files/hardlink`   |  87.5 ms | Zero extra disk bytes on NTFS                        |
-| `materialize_tree_100_files/copy`       |   296 ms | Full physical copy baseline (~3.38× the hardlink time) |
-| `lockfile_serialize_50_pkgs`            |   1.8 ms | Canonical sorted TOML output                         |
-| `lockfile_parse_50_pkgs`                |   1.7 ms | Parse + canonicalize 50 locked packages              |
+| `hash_directory_tree/10`                |{0:0.##} µs | 10 Luau files, canonical tree SHA-256                |
+| `hash_directory_tree/100`               |   2.8 ms | 100 Luau files                                       |
+| `hash_directory_tree/300`               |  8.88 ms | 300 Luau files                                       |
+| `sha256_file_1mb`                       |{0:0.##} µs | Streaming 64 KiB buffer (~2.26 GB/s)                 |
+| `parse_sha256sums_50`                   |{0:0.##} µs | 50-line `SHA256SUMS` file                            |
+| `extract_zip_safe_50_files`             | 23.92 ms | Pre-pass security validation + bounded extraction    |
+| `materialize_tree_100_files/hardlink`   | 49.32 ms | Zero extra disk bytes on NTFS                        |
+| `materialize_tree_100_files/copy`       | 73.61 ms | Full physical copy baseline (~1.49 times the hardlink time) |
+| `lockfile_serialize_50_pkgs`            |{0:0.##} µs | Canonical sorted TOML output                         |
+| `lockfile_parse_50_pkgs`                |{0:0.##} µs | Parse + canonicalize 50 locked packages              |
 
 ---
 
