@@ -67,10 +67,10 @@ Pin through [mise](https://mise.jdx.dev/) (`mise.toml`):
 
 ```toml
 [tools]
-"github:Braden1996/woof" = "0.3.2"
+"github:Braden1996/woof" = "0.3.5"
 ```
 
-Or build from source with [Rust](https://rustup.rs) (1.85+):
+Or build from source with [Rust](https://rustup.rs) (1.90+):
 
 ```sh
 git clone https://github.com/Braden1996/woof
