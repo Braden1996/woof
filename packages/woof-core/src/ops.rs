@@ -164,6 +164,9 @@ pub async fn install(project_root: &Path, store: &Store, options: InstallOptions
     // Reject invalid alias configuration before replacing any installed project files.
     let luaurc =
         prepare_luaurc(project_root, &manifest.luaurc, &resolution.lockfile.managed_aliases(), &previously_managed)?;
+    if let Some(prepared) = &luaurc {
+        prepared.validate_write_access()?;
+    }
 
     // Materialize `luau_packages/` from verified CAS trees and local paths.
     let materialized = materialize_project(project_root, &resolution.packages, options.link_mode)?;
