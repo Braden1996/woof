@@ -168,6 +168,19 @@ pub(crate) struct PreparedLuaurc {
 }
 
 impl PreparedLuaurc {
+    /// Check an existing destination without creating or truncating it.
+    pub(crate) fn validate_write_access(&self) -> Result<()> {
+        match fs::metadata(&self.path) {
+            Ok(metadata) if metadata.is_file() => {
+                fs::OpenOptions::new().write(true).open(&self.path).map_err(|e| WoofError::io(&self.path, e))?;
+                Ok(())
+            }
+            Ok(_) => Err(WoofError::InvalidOperation(format!("'{}' is not a regular file", self.path.display()))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(WoofError::io(&self.path, e)),
+        }
+    }
+
     pub(crate) fn write(self) -> Result<PathBuf> {
         fs::write(&self.path, self.contents).map_err(|e| WoofError::io(&self.path, e))?;
         Ok(self.path)

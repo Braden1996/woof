@@ -1091,6 +1091,68 @@ fn invalid_alias_configuration_does_not_replace_existing_install() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn read_only_luaurc_does_not_replace_existing_install() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project = tmp.path().join("project");
+    let store = tmp.path().join("store");
+    fs::create_dir_all(project.join("dep")).expect("create dependency");
+    fs::write(project.join("dep/init.luau"), "return 1\n").expect("write dependency");
+    let write_manifest = |alias: &str| {
+        fs::write(
+            project.join("woof.toml"),
+            format!("[package]\nname = \"app\"\n[dependencies]\n{alias} = {{ path = \"dep\" }}\n"),
+        )
+        .expect("write manifest");
+    };
+    let run_install = || {
+        Command::new(env!("CARGO_BIN_EXE_woof"))
+            .arg("--manifest-dir")
+            .arg(&project)
+            .arg("--store-dir")
+            .arg(&store)
+            .args(["install", "--offline", "--link-mode", "copy"])
+            .output()
+            .expect("run woof")
+    };
+
+    write_manifest("oldlib");
+    let luaurc = project.join(".luaurc");
+    fs::write(&luaurc, r#"{"aliases":{"user":"./custom"}}"#).expect("write user aliases");
+    assert!(run_install().status.success());
+    let lock = project.join(LOCKFILE_FILENAME);
+    let receipt = project.join(PACKAGES_DIR_NAME).join(INSTALLED_LOCK_FILENAME);
+    let old_lock = fs::read(&lock).expect("read old project lock");
+    let old_receipt = fs::read(&receipt).expect("read old receipt");
+    let old_luaurc = fs::read(&luaurc).expect("read old aliases");
+
+    write_manifest("newlib");
+    fs::set_permissions(&luaurc, fs::Permissions::from_mode(0o444)).expect("make aliases read-only");
+    // Root or a filesystem that ignores mode bits cannot exercise this fixture.
+    if fs::OpenOptions::new().write(true).open(&luaurc).is_ok() {
+        return;
+    }
+    let out = run_install();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains(".luaurc"));
+    assert_eq!(fs::read(&luaurc).expect("read preserved aliases"), old_luaurc);
+    assert_eq!(fs::read(lock).expect("read preserved project lock"), old_lock);
+    assert_eq!(fs::read(receipt).expect("read preserved receipt"), old_receipt);
+    assert!(project.join("luau_packages/oldlib/init.luau").is_file());
+    assert!(!project.join("luau_packages/newlib").exists());
+
+    fs::set_permissions(&luaurc, fs::Permissions::from_mode(0o644)).expect("allow alias updates");
+    assert!(run_install().status.success());
+    let aliases: serde_json::Value =
+        serde_json::from_slice(&fs::read(luaurc).expect("read new aliases")).expect("parse new aliases");
+    assert!(aliases["aliases"].get("oldlib").is_none());
+    assert_eq!(aliases["aliases"]["newlib"], "./luau_packages/newlib");
+    assert_eq!(aliases["aliases"]["user"], "./custom");
+}
+
 fn assert_frozen_receipt(preserve_formatting: bool) {
     let tmp = tempfile::tempdir().expect("tempdir");
     let project = tmp.path().join("project");
