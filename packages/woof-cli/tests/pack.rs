@@ -238,3 +238,31 @@ fn lint_runs_without_creating_a_store() {
         .expect("run woof lint with an unusable store path");
     assert_success(&blocked);
 }
+
+#[test]
+fn pack_requires_local_production_dependency_directories_in_the_archive() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path();
+    let project = root.join("project");
+    write(
+        &project,
+        "woof.toml",
+        "[package]\nname = 'demo'\nentry = 'src/init.luau'\n[dependencies]\nshared = { path = 'packages/shared' }\n",
+    );
+    write(&project, "src/init.luau", "return {}");
+    write(&project, "packages/shared/init.luau", "return true");
+    write(root, "dist/demo.zip", "previous archive");
+    write(root, "dist/SHA256SUMS", "previous checksums");
+    let args = ["-C", "project", "pack", "--out", "dist/demo.zip", "--sha256sums", "dist/SHA256SUMS"];
+
+    let missing = woof(root, &args);
+    let stderr = String::from_utf8_lossy(&missing.stderr);
+    assert!(!missing.status.success(), "pack succeeded with missing dependency: {stderr}");
+    assert!(stderr.contains("local dependency 'shared'"), "wrong error: {stderr}");
+    assert_eq!(fs::read(root.join("dist/demo.zip")).expect("previous archive"), b"previous archive");
+    assert_eq!(fs::read(root.join("dist/SHA256SUMS")).expect("previous checksums"), b"previous checksums");
+
+    let with_dependency = args.into_iter().chain(["--include", "packages/shared/init.luau"]).collect::<Vec<_>>();
+    assert_success(&woof(root, &with_dependency));
+    assert!(zip_names(&root.join("dist/demo.zip")).contains(&"packages/shared/init.luau".to_owned()));
+}

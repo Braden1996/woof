@@ -78,8 +78,8 @@ pub fn pack(project_root: &Path, options: &PackOptions) -> Result<PackReport> {
     reject_output_input(&manifest_path, &outputs)?;
 
     let (package, files) = collect_files(&root, package, options, &outputs)?;
-    let manifest_text = toml::to_string(&ReleaseManifest { package, dependencies: &manifest.dependencies })?;
-    let zip = stage_zip(&archive, &files, &manifest_text)?;
+    let release_manifest = ReleaseManifest { package, dependencies: &manifest.dependencies };
+    let zip = stage_zip(&archive, &files, &release_manifest)?;
 
     let staged_sums = if let Some(sums) = &sums {
         Some(stage_checksums(sums, &archive, zip.path(), &options.extra_artifacts, &outputs)?)
@@ -228,7 +228,8 @@ fn insert_file(files: &mut Files, member: &Path, path: PathBuf) -> Result<String
     Ok(name)
 }
 
-fn stage_zip(path: &Path, files: &Files, manifest: &str) -> Result<NamedTempFile> {
+fn stage_zip(path: &Path, files: &Files, manifest: &ReleaseManifest<'_>) -> Result<NamedTempFile> {
+    let manifest_text = toml::to_string(manifest)?;
     let limits = ExtractLimits::default();
     let mut names: Vec<_> = files.keys().map(String::as_str).chain([MANIFEST_FILENAME]).collect();
     names.sort_unstable();
@@ -250,8 +251,8 @@ fn stage_zip(path: &Path, files: &Files, manifest: &str) -> Result<NamedTempFile
             let file = File::open(source).map_err(|e| WoofError::io(source, e))?;
             io::copy(&mut file.take(limit + 1), &mut writer).map_err(|e| WoofError::io(source, e))?
         } else {
-            writer.write_all(manifest.as_bytes()).map_err(|e| WoofError::io(path, e))?;
-            manifest.len() as u64
+            writer.write_all(manifest_text.as_bytes()).map_err(|e| WoofError::io(path, e))?;
+            manifest_text.len() as u64
         };
         remaining = remaining
             .checked_sub(written)
@@ -262,7 +263,22 @@ fn stage_zip(path: &Path, files: &Files, manifest: &str) -> Result<NamedTempFile
 
     let verified = tempfile::tempdir().map_err(|e| WoofError::io(std::env::temp_dir(), e))?;
     extract_zip_safe(temp.path(), verified.path(), &limits, false)?;
+    verify_local_dependencies(verified.path(), manifest.dependencies)?;
     Ok(temp)
+}
+
+fn verify_local_dependencies(root: &Path, dependencies: &BTreeMap<String, DependencySpec>) -> Result<()> {
+    let root = root.canonicalize().map_err(|e| WoofError::io(root, e))?;
+    for (alias, spec) in dependencies {
+        if let Some(path) = &spec.path
+            && !root.join(path).canonicalize().is_ok_and(|dir| dir.starts_with(&root) && dir.is_dir())
+        {
+            return Err(invalid(format!(
+                "local dependency '{alias}' points to '{path}', which is not a directory inside the packed archive; include its files at that path or use a release dependency"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn stage_checksums(
