@@ -131,7 +131,7 @@ This creates:
 - **`luau_packages/`** — Materialized packages linked from the global cache (with a hidden `luau_packages/.woof.lock` install receipt matching `woof.lock`). Add this directory to `.gitignore`.
 - **`.luaurc`** — Updated with `@alias` entries for direct library dependencies (type-only packages stay out of require aliases and go to `definitions` instead).
 
-Use one direct alias per package source across the root manifest and workspace members. The same source can still be referenced under a different name by a transitive dependency.
+Use one direct alias per package source across the root manifest and workspace members. The same source can still be referenced under a different name by a transitive dependency. All references to the same source must agree on the alias target subpath; omit it (or use `.`) to select the package root.
 
 ### 3. CI and offline installs
 
