@@ -845,6 +845,61 @@ async fn a_direct_alias_takes_precedence_over_the_first_transitive_alias() {
 }
 
 #[tokio::test]
+async fn conflicting_alias_subpaths_fail_before_replacing_a_valid_install() {
+    let source = tempfile::tempdir().expect("source dir");
+    let source_url = format!("file://{}", source.path().to_string_lossy().replace('\\', "/"));
+    let leaf =
+        build_zip_bytes(&[("nested_api/init.luau", b"return 'nested'\n"), ("root_api/init.luau", b"return 'root'\n")]);
+    let leaf_sha = sha256_hex(&leaf);
+    fs::write(source.path().join("leaf.zip"), leaf).expect("leaf archive");
+    let parent_manifest = format!(
+        "[package]\nname = \"parent\"\n[dependencies]\ninner_leaf = {{ url = \"{source_url}/leaf.zip\", sha256 = \"{leaf_sha}\", subpath = \"nested_api\" }}\n"
+    );
+    let parent = build_zip_bytes(&[
+        ("init.luau", b"return require('@inner_leaf')\n"),
+        ("woof.toml", parent_manifest.as_bytes()),
+    ]);
+    let parent_sha = sha256_hex(&parent);
+    fs::write(source.path().join("parent.zip"), parent).expect("parent archive");
+    let store_dir = tempfile::tempdir().expect("store dir");
+    let store = Store::open(store_dir.path().to_path_buf()).expect("open store");
+    let options = InstallOptions::default();
+
+    for parent_alias in ["a_parent", "zz_parent"] {
+        let project = tempfile::tempdir().expect("project dir");
+        let root = project.path();
+        let manifest = root.join("woof.toml");
+        let write_manifest = |subpath: &str| {
+            fs::write(
+                &manifest,
+                format!(
+                    "[package]\nname = \"app\"\n[dependencies]\n{parent_alias} = {{ url = \"{source_url}/parent.zip\", sha256 = \"{parent_sha}\" }}\nz_leaf = {{ url = \"{source_url}/leaf.zip\", sha256 = \"{leaf_sha}\"{subpath} }}\n"
+                ),
+            )
+            .expect("root manifest");
+        };
+
+        write_manifest(", subpath = \"./nested_api/\"");
+        ops::install(root, &store, options).await.expect("equivalent subpaths install");
+        ops::check(root, &store).await.expect("verify the matching install");
+        let published = [
+            root.join(LOCKFILE_FILENAME),
+            root.join(PACKAGES_DIR_NAME).join(INSTALLED_LOCK_FILENAME),
+            root.join(".luaurc"),
+        ];
+        let before = published.each_ref().map(|path| fs::read(path).expect("valid install state"));
+        for subpath in [", subpath = \"root_api\"", ""] {
+            write_manifest(subpath);
+            let error = ops::install(root, &store, options).await.expect_err("subpaths must not silently override");
+            assert!(matches!(error, WoofError::ManifestInvalid { message, .. }
+                if message.contains("conflicting alias subpaths") && message.contains("nested_api")));
+            assert_eq!(published.each_ref().map(|path| fs::read(path).expect("preserved install state")), before);
+            assert!(root.join("luau_packages/z_leaf/nested_api/init.luau").is_file());
+        }
+    }
+}
+
+#[tokio::test]
 async fn distinct_top_level_aliases_for_one_package_fail_before_replacing_install() {
     let project = tempfile::tempdir().expect("project dir");
     let store_dir = tempfile::tempdir().expect("store dir");

@@ -173,6 +173,21 @@ impl ResolverContext {
             // Nested aliases belong to their parent edges. The one alias on a
             // package node represents its root binding once promoted to direct.
             if let Some(existing) = self.resolved_by_id.get_mut(&pkg_id) {
+                // Both root and nested aliases read the same locked subpath.
+                let subpath = |value: Option<&str>| {
+                    let path = to_posix_path(Path::new(value.unwrap_or_default()));
+                    if path.is_empty() { ".".to_owned() } else { path }
+                };
+                let before = subpath(existing.locked.subpath.as_deref());
+                let incoming = subpath(spec.subpath.as_deref());
+                if before != incoming {
+                    return Err(WoofError::ManifestInvalid {
+                        path: manifest_path,
+                        message: format!(
+                            "dependency '{alias}' resolves to '{pkg_id}' with conflicting alias subpaths ('{before}' and '{incoming}'); use the same subpath for that source"
+                        ),
+                    });
+                }
                 if direct && !existing.locked.direct {
                     alias.clone_into(&mut existing.locked.alias);
                     existing.locked.direct = true;
