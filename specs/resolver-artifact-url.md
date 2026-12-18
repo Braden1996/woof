@@ -5,15 +5,15 @@ configured mirror. Retaining the ID and digest when a mirror changes is
 useful: the bytes can be reused. But a lockfile also records each artifact
 URL, which needs to reflect the manifest independently of cache state.
 
-| Model state or action | Resolver implementation |
-| --- | --- |
-| Ready with old URL pinned | `resolve_project` loads the existing lock; `resolve_edge` finds the prior entry by package ID |
-| Select requested mirror | `resolve_edge` constructs asset URLs from `github_base_url`, and `determine_expected_hash` pins the digest |
-| Tree hit | `fetch_and_extract_to_cas` checks matching names, digests and extraction options, then verifies and reuses the tree |
-| Blob hit | `Fetcher::fetch_blob` reads verified blobs by digest; extraction reconstructs the tree and records each request URL |
-| Offline miss | No verified tree or blob is available to resolve offline |
-| Compare | `resolve_project` compares the candidate semantic lockfile with the original in frozen mode |
-| Accepted | The resolver returns the solution; non-frozen install can publish its candidate lockfile |
+| Model state or action     | Resolver implementation                                                                                             |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Ready with old URL pinned | `resolve_project` loads the existing lock; `resolve_edge` finds the prior entry by package ID                       |
+| Select requested mirror   | `resolve_edge` constructs asset URLs from `github_base_url`, and `determine_expected_hash` pins the digest          |
+| Tree hit                  | `fetch_and_extract_to_cas` checks matching names, digests and extraction options, then verifies and reuses the tree |
+| Blob hit                  | `Fetcher::fetch_blob` reads verified blobs by digest; extraction reconstructs the tree and records each request URL |
+| Offline miss              | No verified tree or blob is available to resolve offline                                                            |
+| Compare                   | `resolve_project` compares the candidate semantic lockfile with the original in frozen mode                         |
+| Accepted                  | The resolver returns the solution; non-frozen install can publish its candidate lockfile                            |
 
 Previously the tree hit returned the entire prior artifact record, not just
 the tree and verified digest. TLC shows two counterexamples: a frozen install

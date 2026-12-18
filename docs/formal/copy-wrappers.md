@@ -4,11 +4,11 @@ The package graph is resolved and cycle-checked before materialization. This mod
 starts with a resolved three-package chain and considers only the physical-copy
 branch of `packages/woof-core/src/link.rs`.
 
-| Transition | Code | Effect |
-| --- | --- | --- |
-| Prepare raw slots | Pass 1 in `materialize_project` | Copy the package payload. For a wrapped package the payload goes under `pkg/`. Ignore upstream `luau_packages/`. |
-| Wire a wrapper | Pass 2 in `wire_nested_deps` | Copy each child's current slot into the parent's generated `luau_packages/` and write the matching `.luaurc`. |
-| Publish the direct copy | Pass 3 in `materialize_project` | Copy the top-level wrapper. The nested alias targets must now all exist. |
+| Transition              | Code                            | Effect                                                                                                           |
+| ----------------------- | ------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Prepare raw slots       | Pass 1 in `materialize_project` | Copy the package payload. For a wrapped package the payload goes under `pkg/`. Ignore upstream `luau_packages/`. |
+| Wire a wrapper          | Pass 2 in `wire_nested_deps`    | Copy each child's current slot into the parent's generated `luau_packages/` and write the matching `.luaurc`.    |
+| Publish the direct copy | Pass 3 in `materialize_project` | Copy the top-level wrapper. The nested alias targets must now all exist.                                         |
 
 The invariant is that a published copy contains the payload reached through each
 nested alias in the chain. On the original code, the raw-source filter strips the

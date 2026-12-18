@@ -20,7 +20,7 @@ Follow these steps in order when cutting a new `vX.Y.Z` release of `woof`.
      RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
      cargo test --workspace --locked
      ```
-3. **Commit cleanup** cleanly before bumping the version.
+2. **Commit cleanup** cleanly before bumping the version.
 
 ## 2. Version Bump
 
@@ -44,13 +44,13 @@ Follow these steps in order when cutting a new `vX.Y.Z` release of `woof`.
 
 Build all 5 targets against tag `vX.Y.Z`:
 
-| Target | Where to build | Command |
-| --- | --- | --- |
-| `x86_64-pc-windows-msvc` | Local Windows (Git Bash) | `.github/scripts/release.sh x86_64-pc-windows-msvc vX.Y.Z` |
-| `aarch64-apple-darwin` | Linked MacBook Pro | `.github/scripts/release.sh aarch64-apple-darwin vX.Y.Z` |
-| `x86_64-apple-darwin` | Linked MacBook Pro (`rustup target add x86_64-apple-darwin`) | `.github/scripts/release.sh x86_64-apple-darwin vX.Y.Z` |
-| `x86_64-unknown-linux-musl` | Linux host / OrbStack / Docker (`musl-tools`) | `.github/scripts/release.sh x86_64-unknown-linux-musl vX.Y.Z` |
-| `aarch64-unknown-linux-musl` | ARM64 Linux / OrbStack / Docker (`musl-tools`) | `.github/scripts/release.sh aarch64-unknown-linux-musl vX.Y.Z` |
+| Target                       | Where to build                                               | Command                                                        |
+| ---------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------- |
+| `x86_64-pc-windows-msvc`     | Local Windows (Git Bash)                                     | `.github/scripts/release.sh x86_64-pc-windows-msvc vX.Y.Z`     |
+| `aarch64-apple-darwin`       | Linked MacBook Pro                                           | `.github/scripts/release.sh aarch64-apple-darwin vX.Y.Z`       |
+| `x86_64-apple-darwin`        | Linked MacBook Pro (`rustup target add x86_64-apple-darwin`) | `.github/scripts/release.sh x86_64-apple-darwin vX.Y.Z`        |
+| `x86_64-unknown-linux-musl`  | Linux host / OrbStack / Docker (`musl-tools`)                | `.github/scripts/release.sh x86_64-unknown-linux-musl vX.Y.Z`  |
+| `aarch64-unknown-linux-musl` | ARM64 Linux / OrbStack / Docker (`musl-tools`)               | `.github/scripts/release.sh aarch64-unknown-linux-musl vX.Y.Z` |
 
 Then assemble and verify:
 
@@ -93,6 +93,7 @@ Upgrade in bottom-up dependency order so every downstream repository validates a
    - `Braden1996/Speedline`
 
 For each repository:
+
 - Update `mise.toml` (`[tools."http:woof"].version = "X.Y.Z"` or `"github:Braden1996/woof"`) and refresh `mise.lock` (`mise lock`) if present.
 - Update any `.github/workflows/*.yml` `woof` version pins.
 - Run `mise install`, `woof install --frozen`, `woof check`, and `sgt check && sgt test`.

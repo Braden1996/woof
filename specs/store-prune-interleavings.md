@@ -3,13 +3,13 @@
 The shared content-addressed store has a producer lifecycle and a separate
 garbage collector. This model abstracts one artifact:
 
-| State / operation | Implementation |
-| --- | --- |
-| Staging | `Store::create_temp_file` / `create_staging_dir`, followed by writing or extraction |
-| Published, not registered | `commit_blob_from_temp` / `commit_tree_from_staging` |
-| Registered | `ops::lock` / `ops::install` call `register_project_ref` late in the operation |
-| Mark | `Store::prune` reads project reference files and collects live digests |
-| Sweep | Prune removes unmarked blobs and trees and iterates the staging directory |
+| State / operation         | Implementation                                                                      |
+| ------------------------- | ----------------------------------------------------------------------------------- |
+| Staging                   | `Store::create_temp_file` / `create_staging_dir`, followed by writing or extraction |
+| Published, not registered | `commit_blob_from_temp` / `commit_tree_from_staging`                                |
+| Registered                | `ops::lock` / `ops::install` call `register_project_ref` late in the operation      |
+| Mark                      | `Store::prune` reads project reference files and collects live digests              |
+| Sweep                     | Prune removes unmarked blobs and trees and iterates the staging directory           |
 
 TLC finds two independent failures of the former uncoordinated order:
 

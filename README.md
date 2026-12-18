@@ -274,18 +274,18 @@ cargo bench -p woof-core --bench core_bench
 
 Criterion medians for woof v0.3.4 (source revision 20e30c2), measured 2026-12-01 on Windows 11 with NTFS and an AMD Ryzen 9 9950X3D. The run used the release profile and 100 samples per benchmark.
 
-| Benchmark                               |   Median | Notes                                                |
-| --------------------------------------- | -------: | ---------------------------------------------------- |
-| `hash_directory_tree/10`                | 357.4 µs | 10 Luau files, canonical tree SHA-256                |
-| `hash_directory_tree/100`               |   2.8 ms | 100 Luau files                                       |
-| `hash_directory_tree/300`               |  8.88 ms | 300 Luau files                                       |
-| `sha256_file_1mb`                       |464.82 µs | Streaming 64 KiB buffer (~2.26 GB/s)                 |
-| `parse_sha256sums_50`                   |  8.07 µs | 50-line `SHA256SUMS` file                            |
-| `extract_zip_safe_50_files`             | 23.92 ms | Archive validation and bounded extraction    |
-| `materialize_tree_100_files/hardlink`   | 49.32 ms | Zero extra disk bytes on NTFS                        |
-| `materialize_tree_100_files/copy`       | 73.61 ms | Full physical copy baseline (~1.49 times the hardlink time) |
-| `lockfile_serialize_50_pkgs`            |462.83 µs | Canonical sorted TOML output                         |
-| `lockfile_parse_50_pkgs`                |   511 µs | Parse + canonicalize 50 locked packages              |
+| Benchmark                             |    Median | Notes                                                       |
+| ------------------------------------- | --------: | ----------------------------------------------------------- |
+| `hash_directory_tree/10`              |  357.4 µs | 10 Luau files, canonical tree SHA-256                       |
+| `hash_directory_tree/100`             |    2.8 ms | 100 Luau files                                              |
+| `hash_directory_tree/300`             |   8.88 ms | 300 Luau files                                              |
+| `sha256_file_1mb`                     | 464.82 µs | Streaming 64 KiB buffer (~2.26 GB/s)                        |
+| `parse_sha256sums_50`                 |   8.07 µs | 50-line `SHA256SUMS` file                                   |
+| `extract_zip_safe_50_files`           |  23.92 ms | Archive validation and bounded extraction                   |
+| `materialize_tree_100_files/hardlink` |  49.32 ms | Zero extra disk bytes on NTFS                               |
+| `materialize_tree_100_files/copy`     |  73.61 ms | Full physical copy baseline (~1.49 times the hardlink time) |
+| `lockfile_serialize_50_pkgs`          | 462.83 µs | Canonical sorted TOML output                                |
+| `lockfile_parse_50_pkgs`              |    511 µs | Parse + canonicalize 50 locked packages                     |
 
 ---
 

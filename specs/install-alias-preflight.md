@@ -4,13 +4,13 @@
 installed generation. Dependency resolution and the package path checks pass;
 the local alias configuration may or may not be valid.
 
-| State | Transition | Implementation |
-| --- | --- | --- |
-| `resolved` | Finish dependency and package path checks | `ops::install` |
-| `prepared` | Validate and render the alias configuration without writing it | `emit::prepare_luaurc` (new order only) |
+| State          | Transition                                                         | Implementation                                                              |
+| -------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------- |
+| `resolved`     | Finish dependency and package path checks                          | `ops::install`                                                              |
+| `prepared`     | Validate and render the alias configuration without writing it     | `emit::prepare_luaurc` (new order only)                                     |
 | `materialized` | Replace generated packages, write the lockfile and installed stamp | `link::materialize_project`, `Lockfile::write`, `Lockfile::write_installed` |
-| `rejected` | Reject invalid JSON or an invalid aliases shape | Alias preparation |
-| `succeeded` | Publish aliases and register store references | `PreparedLuaurc::write`, `Store::register_project_ref` |
+| `rejected`     | Reject invalid JSON or an invalid aliases shape                    | Alias preparation                                                           |
+| `succeeded`    | Publish aliases and register store references                      | `PreparedLuaurc::write`, `Store::register_project_ref`                      |
 
 With late validation, TLC finds `resolved → materialized → rejected`, at
 which point the previous install is already gone. A CLI regression checks

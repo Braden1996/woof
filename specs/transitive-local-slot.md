@@ -6,13 +6,13 @@ mode a local package uses its source directory as the link target, and the
 old implementation never created its slot. The install reported success,
 yet `woof check` failed immediately because the locked path was absent.
 
-| Transition | Implementation |
-| --- | --- |
-| Resolve package path | `LockedPackage::effective_package_dir` picks the virtual slot for a transitive-only local source |
-| Copy install | Pass 1 creates a copied tree in that slot |
-| Linked install | The corrected materializer links the slot to the original local source after writing virtual trees |
-| Check | Canonicalize the installed directory, then verify its package paths and content hash |
-| Clean | Detach the link/junction using the existing junction-safe remover; do not traverse it |
+| Transition           | Implementation                                                                                     |
+| -------------------- | -------------------------------------------------------------------------------------------------- |
+| Resolve package path | `LockedPackage::effective_package_dir` picks the virtual slot for a transitive-only local source   |
+| Copy install         | Pass 1 creates a copied tree in that slot                                                          |
+| Linked install       | The corrected materializer links the slot to the original local source after writing virtual trees |
+| Check                | Canonicalize the installed directory, then verify its package paths and content hash               |
+| Clean                | Detach the link/junction using the existing junction-safe remover; do not traverse it              |
 
 The linked slots are created after tree writes, and an occupied slot is an
 error. This prevents any subsequent slot collision from replacing a link or

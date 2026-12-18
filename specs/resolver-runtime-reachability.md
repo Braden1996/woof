@@ -5,13 +5,13 @@ package is development-only exactly when it is not reachable from any
 runtime dependency of the root manifest or a workspace member. Labeling a
 node from its first path through the graph is not sufficient.
 
-| Transition | Resolver implementation |
-| --- | --- |
-| Collect root and workspace edges | `resolve_project` collects normal and dev edges, with the root's dev edges ahead of workspace members |
-| Visit unseen edge | `resolve_edge` applies the incoming dev flag while recursively visiting regular child dependencies |
+| Transition                            | Resolver implementation                                                                               |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Collect root and workspace edges      | `resolve_project` collects normal and dev edges, with the root's dev edges ahead of workspace members |
+| Visit unseen edge                     | `resolve_edge` applies the incoming dev flag while recursively visiting regular child dependencies    |
 | Revisit an existing node from runtime | `resolve_edge` promotes that node but returns early, leaving previously visited descendants unchanged |
-| Complete classification | The corrected implementation walks dependency IDs to a fixed point starting at direct runtime nodes |
-| Publish | The lockfile and installed graph carry consistent `dev` flags |
+| Complete classification               | The corrected implementation walks dependency IDs to a fixed point starting at direct runtime nodes   |
+| Publish                               | The lockfile and installed graph carry consistent `dev` flags                                         |
 
 In the current model, visiting a root dev edge first discovers `shared →
 middle → leaf` as dev-only. A member's runtime edge promotes `shared`

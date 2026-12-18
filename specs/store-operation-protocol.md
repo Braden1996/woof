@@ -4,13 +4,13 @@ All coordinating clients of one store open the same lock file, then
 acquire it before starting the operation. The lock lasts through reference
 registration (or the end of maintenance), not just through CAS rename.
 
-| Operation | State sequence under the lease |
-| --- | --- |
+| Operation      | State sequence under the lease                                               |
+| -------------- | ---------------------------------------------------------------------------- |
 | Install / lock | Resolve → stage/fetch → verify/commit → materialize or write lock → register |
-| Check | Read lock → resolve offline → verify receipt/materialized packages |
-| Prune | Read references → mark live digests → sweep cached artifacts and staging |
-| Clean | Remove installed state and aliases → unregister |
-| Nuke | Clean → remove store contents except the lock rendezvous |
+| Check          | Read lock → resolve offline → verify receipt/materialized packages           |
+| Prune          | Read references → mark live digests → sweep cached artifacts and staging     |
+| Clean          | Remove installed state and aliases → unregister                              |
+| Nuke           | Clean → remove store contents except the lock rendezvous                     |
 
 A path is not a lock identity. In the unlinked model, `nuke` can remove the
 lock while its own descriptor is open. A contender can then open a

@@ -86,7 +86,10 @@ jobs:
           cp dist/woof-*/* release-assets/
           (
             cd release-assets
+            test "$(find . -name 'woof-*.tar.gz' | wc -l)" -eq 5
+            test "$(find . -name 'woof-*.sha256' | wc -l)" -eq 5
             cat woof-*.sha256 | sort -k2 > SHA256SUMS
+            sha256sum --check --strict SHA256SUMS
           )
         env:
           GH_TOKEN: ${{ github.token }}

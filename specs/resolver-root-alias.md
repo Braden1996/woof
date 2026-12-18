@@ -4,14 +4,14 @@ The resolver's package ID identifies a source independent of edge alias.
 A lock package has one alias and one materialized root path. A parent's
 `dependency_aliases` map already records nested aliases independently.
 
-| Transition | Implementation |
-| --- | --- |
-| First edge discovers a package | `resolve_edge` inserts one node in `resolved_by_id` |
-| Nested edge reaches an existing package | The resolver returns the ID; the parent keeps its own edge alias |
-| First direct edge reaches a nested-only package | The resolver promotes the node, using the direct edge name for the root |
-| Another direct edge uses the same name | Resolve the same node without adding a duplicate root binding |
-| Another direct edge uses a different name | Report the conflict, since the current schema has one root binding per node |
-| Resolution completes | Materialization and the graph use the resolved root alias |
+| Transition                                      | Implementation                                                              |
+| ----------------------------------------------- | --------------------------------------------------------------------------- |
+| First edge discovers a package                  | `resolve_edge` inserts one node in `resolved_by_id`                         |
+| Nested edge reaches an existing package         | The resolver returns the ID; the parent keeps its own edge alias            |
+| First direct edge reaches a nested-only package | The resolver promotes the node, using the direct edge name for the root     |
+| Another direct edge uses the same name          | Resolve the same node without adding a duplicate root binding               |
+| Another direct edge uses a different name       | Report the conflict, since the current schema has one root binding per node |
+| Resolution completes                            | Materialization and the graph use the resolved root alias                   |
 
 Previously, promotion changed the direct flag but left the nested alias in
 the node. A successful install would expose the nested name at the root and

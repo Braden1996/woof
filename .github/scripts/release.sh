@@ -29,11 +29,21 @@ esac
 
 cargo build --release --locked --package woof-cli --target "$target"
 
-built="target/$target/release/woof"
+built="${CARGO_TARGET_DIR:-target}/$target/release/woof"
 [ -f "$built.exe" ] && built="$built.exe"
 mkdir -p dist
 archive="dist/woof-$target.tar.gz"
-tar -czf "$archive" -C "$(dirname "$built")" "$(basename "$built")"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+name="$(basename "$built")"
+cp "$built" "$work/$name"
+chmod 755 "$work/$name"
+COPYFILE_DISABLE=1 tar --format=ustar -czf "$archive" -C "$work" "$name"
+test "$(tar -tzf "$archive")" = "$name"
+mkdir "$work/extracted"
+tar -xzf "$archive" -C "$work/extracted"
+cmp "$built" "$work/extracted/$name"
+if [[ "$target" != *-windows-* ]]; then test -x "$work/extracted/$name"; fi
 
 if command -v sha256sum >/dev/null 2>&1; then
   (cd dist && sha256sum "woof-$target.tar.gz" > "woof-$target.tar.gz.sha256")
@@ -55,7 +65,7 @@ if [ "$host_arch_os" != "$target_arch_os" ]; then
   exit 0
 fi
 
-said="$("$built" --version)"
+said="$("$work/extracted/$name" --version)"
 if [ "$said" != "woof $version" ]; then
   echo "release: binary reported '$said', expected 'woof $version'" >&2
   exit 1
