@@ -67,7 +67,7 @@ Pin through [mise](https://mise.jdx.dev/) (`mise.toml`):
 
 ```toml
 [tools]
-"github:Braden1996/woof" = "0.3.5"
+"github:Braden1996/woof" = "0.3.6"
 ```
 
 Or build from source with [Rust](https://rustup.rs) (1.90+):
