@@ -1,0 +1,15 @@
+# Pin the workspace checker used by contributors and release builds.
+[settings]
+experimental = true
+lockfile = true
+
+[tools."http:sgt"]
+version = "0.27.0"
+bin_path = "."
+
+[tools."http:sgt".platforms]
+linux-x64 = { url = "https://github.com/Braden1996/sergeant-releases/releases/download/v{{version}}/sgt-x86_64-unknown-linux-musl.tar.gz" }
+linux-arm64 = { url = "https://github.com/Braden1996/sergeant-releases/releases/download/v{{version}}/sgt-aarch64-unknown-linux-musl.tar.gz" }
+macos-arm64 = { url = "https://github.com/Braden1996/sergeant-releases/releases/download/v{{version}}/sgt-aarch64-apple-darwin.tar.gz" }
+macos-x64 = { url = "https://github.com/Braden1996/sergeant-releases/releases/download/v{{version}}/sgt-x86_64-apple-darwin.tar.gz" }
+windows-x64 = { url = "https://github.com/Braden1996/sergeant-releases/releases/download/v{{version}}/sgt-x86_64-pc-windows-msvc.tar.gz" }
