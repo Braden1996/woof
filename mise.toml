@@ -4,7 +4,7 @@ experimental = true
 lockfile = true
 
 [tools."http:sgt"]
-version = "0.27.0"
+version = "0.27.1"
 bin_path = "."
 
 [tools."http:sgt".platforms]
