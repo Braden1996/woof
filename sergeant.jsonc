@@ -2,6 +2,10 @@
   "$schema": "./.sergeant/schema.json",
   "plugins": ["rust"],
   "packages": ["packages/*"],
+  "unused": {
+    "enabled": true,
+    "rules": { "testOnly": "error", "devOnly": "error" },
+  },
   "rust": {
     "cache": "local",
     "preset": "strict",
