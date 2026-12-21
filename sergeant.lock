@@ -1,22 +1,22 @@
 {
-  "version": "0.29.0",
+  "version": "0.29.1",
   "providers": [
     "rust"
   ],
   "packages": {
     "core": {
-      "aarch64-apple-darwin": "ebfa6fd199785d256ba782178e2a934ec3ae3a83a08b0e2c6a1c16ea1afa9da4",
-      "aarch64-unknown-linux-musl": "a68913ce36e4ddf20acf0f4404c6b11e2fbfb7ebb75782793e40d2b4cb218bba",
-      "x86_64-apple-darwin": "5f1029e3b1e7b048fb163c55031c1136262a54a2625f2340a2638954232f147c",
-      "x86_64-pc-windows-msvc": "70cb574dea91c5a056abb92b018f37437d689f9067ed49f6102803f72b5688bd",
-      "x86_64-unknown-linux-musl": "87d6d29e0e4709e6f3f8664c643c9fb072dba22f3aca831ef6b529ef77968c14"
+      "aarch64-apple-darwin": "d5be93bd08de370b7057aa01dd7c150a9b0452fd8cd8c7f437f9b32e5f0715b2",
+      "aarch64-unknown-linux-musl": "f3805f19ebbe36b3d49e8143d657732257b3b1cca4ec4fddc36b05a532075525",
+      "x86_64-apple-darwin": "7df7c4fc230586722312a27ce0f05c74557773d545c54b597f3d3cc74fee987e",
+      "x86_64-pc-windows-msvc": "c889414f6be3e32b2b4d60068c43e95798bbf7b92a0855e7fdfc6677c10424ed",
+      "x86_64-unknown-linux-musl": "72387b5fcbf75c0bd8bb0167676c7a800da9318ceb14a752ddc9fb092f9b9593"
     },
     "rust": {
-      "aarch64-apple-darwin": "7b49b5c1a32993c30511d6532c82edff642656343f9093519cf97157dc107eb5",
-      "aarch64-unknown-linux-musl": "1c0dbb99fb8e4bc47393ce78bb583dd78eae86f231934129f5fff6f1a6baec37",
-      "x86_64-apple-darwin": "9020bf980a2de07f21ff905338c21910d906d63c3940e7144906c945fd3ed9aa",
-      "x86_64-pc-windows-msvc": "c725f0844cafc5ae540d0a5c5b8da4fe05abb704ac62d8dd14bedfaae1bcb9b1",
-      "x86_64-unknown-linux-musl": "da3f07fc6f8e0a7c0c9d5f1ed586b024493126156ada128f359af54626aa566b"
+      "aarch64-apple-darwin": "b2d593ed945d6174a322972c96575a3b8a050af17ddab1c32451c4ce4b939c1c",
+      "aarch64-unknown-linux-musl": "82a954a6ee5c053d48584b024b87fbb509691fe659f027db0763403339f89ae7",
+      "x86_64-apple-darwin": "ec7fc8349b30bc1b5b6b36021775f1e74a2515b71a18921d847dfdf3c1adf1b1",
+      "x86_64-pc-windows-msvc": "cb981b6d3eb75d412419c1d46f88adfbbf0bfa04df8a2a6c168ef6999ebb7c12",
+      "x86_64-unknown-linux-musl": "b520dfc238db61047b35862d12f55f3f10fbed26a6d86fbe987658f990bcb036"
     }
   }
 }
