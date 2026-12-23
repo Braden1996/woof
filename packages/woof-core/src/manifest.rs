@@ -222,6 +222,24 @@ const fn default_true() -> bool {
     true
 }
 
+/// Expand the member pattern without treating the checkout path as part of the glob.
+pub(crate) fn workspace_member_glob(
+    root: &Path,
+    pattern: &str,
+) -> std::result::Result<glob::Paths, glob::PatternError> {
+    let mut literal_root = PathBuf::new();
+    for component in root.components() {
+        if let Component::Normal(name) = component {
+            literal_root.push(glob::Pattern::escape(&name.to_string_lossy()));
+        } else {
+            // In particular, keep the '?' in a Windows verbatim drive prefix literal.
+            literal_root.push(component.as_os_str());
+        }
+    }
+    let full_pattern = literal_root.join(pattern);
+    glob::glob(&full_pattern.to_string_lossy())
+}
+
 impl Manifest {
     /// Load and validate a `woof.toml` manifest from disk.
     pub fn load(path: &Path) -> Result<Self> {
@@ -282,9 +300,7 @@ impl Manifest {
         };
         let mut dirs = Vec::new();
         for pattern in &ws.members {
-            let full_pattern = root_dir.join(pattern);
-            let pattern_str = full_pattern.to_string_lossy();
-            let entries = glob::glob(&pattern_str).map_err(|e| WoofError::ManifestInvalid {
+            let entries = workspace_member_glob(root_dir, pattern).map_err(|e| WoofError::ManifestInvalid {
                 path: root_dir.join(MANIFEST_FILENAME),
                 message: format!("invalid workspace member glob '{pattern}': {e}"),
             })?;

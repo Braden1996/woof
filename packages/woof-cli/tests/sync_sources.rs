@@ -64,3 +64,36 @@ fn sync_groups_a_normalized_base_and_lint_distinguishes_same_alias_on_distinct_h
     let out = String::from_utf8(result.stdout).expect("decode lint");
     assert!(!result.status.success() && out.contains("drift/alias-conflict"), "expected alias conflict: {out}");
 }
+
+#[test]
+fn workspace_globs_treat_brackets_in_the_checkout_path_as_literal() {
+    let work = tempfile::tempdir().expect("create workspace");
+    let root = work.path().join("checkout [archive]");
+    let a = root.join("woof.toml");
+    let member = root.join("packages/alpha");
+    fs::create_dir_all(&member).expect("create member");
+    let original = release("demo", "https://one.example", "v1.0.0", "one.zip", 'a');
+    fs::write(&a, format!("[workspace]\nmembers = ['packages/[ab]*']\n{original}")).expect("write root manifest");
+    fs::write(member.join("woof.toml"), release("demo", "https://one.example", "v2.0.0", "two.zip", 'b'))
+        .expect("write member manifest");
+
+    // An explicit canonical path also exercises Windows' verbatim drive prefix.
+    let canonical_root = root.canonicalize().expect("canonical checkout path");
+    let lint = Command::new(env!("CARGO_BIN_EXE_woof"))
+        .arg("-C")
+        .arg(canonical_root)
+        .arg("lint")
+        .output()
+        .expect("run woof lint");
+    let out = String::from_utf8(lint.stdout).expect("decode lint");
+    assert!(out.contains("drift/version"), "workspace member missing from lint: {out}");
+    assert!(!out.contains("config/empty-workspace-glob"), "{out}");
+    let check = woof(&root, &["sync", "--check"]);
+    assert!(!check.status.success(), "version drift missed: {check:?}");
+    let sync = woof(&root, &["sync"]);
+    assert!(sync.status.success(), "{sync:?}");
+    assert!(fs::read_to_string(&a).expect("read root manifest").contains("v2.0.0"));
+    let lint = woof(&root, &["lint"]);
+    let out = String::from_utf8(lint.stdout).expect("decode lint");
+    assert!(lint.status.success() && out.contains("linted 2 manifest(s) with 0 issues"), "{out}");
+}

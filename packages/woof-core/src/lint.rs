@@ -19,7 +19,9 @@ use toml_edit::{DocumentMut, InlineTable, Item, Value};
 
 use crate::error::{Result, WoofError};
 use crate::hash::to_posix_path;
-use crate::manifest::{DependencySource, DependencySpec, MANIFEST_FILENAME, Manifest, TargetRuntime};
+use crate::manifest::{
+    DependencySource, DependencySpec, MANIFEST_FILENAME, Manifest, TargetRuntime, workspace_member_glob,
+};
 
 /// Severity of a [`LintDiagnostic`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -216,10 +218,8 @@ fn load_all_manifests(project_root: &Path, diagnostics: &mut Vec<LintDiagnostic>
 
     if let Some(ws) = &root_manifest.workspace {
         for pattern in &ws.members {
-            let full_pattern = project_root.join(pattern);
-            let pattern_str = full_pattern.to_string_lossy();
             let mut matched_any = false;
-            if let Ok(entries) = glob::glob(&pattern_str) {
+            if let Ok(entries) = workspace_member_glob(project_root, pattern) {
                 for dir in entries.flatten() {
                     if dir.is_dir() && dir.join(MANIFEST_FILENAME).is_file() {
                         matched_any = true;
