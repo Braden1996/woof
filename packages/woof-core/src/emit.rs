@@ -176,7 +176,19 @@ impl PreparedLuaurc {
                 Ok(())
             }
             Ok(_) => Err(WoofError::InvalidOperation(format!("'{}' is not a regular file", self.path.display()))),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                // The write below does not create parent directories. Reject a missing
+                // custom destination parent before replacing the installed generation.
+                let parent = self.path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+                let metadata = fs::metadata(parent).map_err(|e| WoofError::io(&self.path, e))?;
+                if !metadata.is_dir() {
+                    return Err(WoofError::InvalidOperation(format!(
+                        "parent of '{}' is not a directory",
+                        self.path.display()
+                    )));
+                }
+                Ok(())
+            }
             Err(e) => Err(WoofError::io(&self.path, e)),
         }
     }
