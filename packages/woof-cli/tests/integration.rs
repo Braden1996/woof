@@ -1083,8 +1083,27 @@ fn invalid_alias_configuration_does_not_replace_existing_install() {
     }
 
     fs::write(project.join(".luaurc"), old_luaurc).expect("repair alias file");
+    let manifest_path = project.join("woof.toml");
+    let manifest = fs::read_to_string(&manifest_path).expect("read manifest");
+    fs::write(&manifest_path, format!("{manifest}\n[luaurc]\npath = \"missing/.luaurc\"\n"))
+        .expect("configure missing alias parent");
+    let out = run(&install);
+    assert!(!out.status.success(), "missing alias parent must be reported");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("missing"));
+    assert_eq!(fs::read(&lock_path).expect("project lock survives"), old_lock);
+    assert_eq!(fs::read(&stamp_path).expect("installed stamp survives"), old_stamp);
+    assert_eq!(
+        fs::read_to_string(project.join("luau_packages/lib/init.luau")).expect("old package survives"),
+        "return 1\n"
+    );
+    fs::create_dir(project.join("missing")).expect("create alias parent");
     let out = run(&install);
     assert!(out.status.success(), "retry install: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(fs::read(&stamp_path).expect("new stamp"), fs::read(&lock_path).expect("new lock"));
+    let aliases: serde_json::Value =
+        serde_json::from_slice(&fs::read(project.join("missing/.luaurc")).expect("new aliases"))
+            .expect("parse aliases");
+    assert_eq!(aliases["aliases"]["lib"], "./luau_packages/lib");
     assert_eq!(
         fs::read_to_string(project.join("luau_packages/lib/init.luau")).expect("read replaced package"),
         "return 2\n"
