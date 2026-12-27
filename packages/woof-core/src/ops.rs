@@ -159,6 +159,11 @@ pub async fn install(project_root: &Path, store: &Store, options: InstallOptions
         });
     }
 
+    // Reject a required lockfile update that cannot be written before replacing installed files.
+    if !options.frozen {
+        resolution.lockfile.validate_write_access(&project_root.join(LOCKFILE_FILENAME))?;
+    }
+
     // Preserve previously managed aliases before replacing `luau_packages/`.
     let previously_managed = read_previously_managed_aliases(project_root);
     // Reject invalid alias configuration before replacing any installed project files.

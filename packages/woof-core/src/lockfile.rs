@@ -236,6 +236,19 @@ impl Lockfile {
         Self::write_text(path, &self.to_canonical_toml()?)
     }
 
+    /// Reject an existing lockfile that needs updating but cannot be opened for writing.
+    pub(crate) fn validate_write_access(&self, path: &Path) -> Result<()> {
+        match fs::read_to_string(path) {
+            Ok(existing) if existing == self.to_canonical_toml()? => Ok(()),
+            Ok(_) => {
+                fs::OpenOptions::new().write(true).open(path).map_err(|e| WoofError::io(path, e))?;
+                Ok(())
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(WoofError::io(path, e)),
+        }
+    }
+
     fn write_text(path: &Path, rendered: &str) -> Result<()> {
         if let Ok(existing) = fs::read_to_string(path)
             && existing == rendered

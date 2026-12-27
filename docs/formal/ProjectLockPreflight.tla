@@ -1,6 +1,7 @@
 ------------------------ MODULE ProjectLockPreflight ------------------------
-CONSTANT Preflight
-Kinds == {"absent", "valid", "malformed", "directory", "dangling", "inaccessible"}
+CONSTANTS Preflight, WritePreflight
+Kinds == {"absent", "valid", "malformed", "directory", "dangling", "inaccessible",
+          "readonly unchanged", "readonly changed"}
 Unusable == {"directory", "dangling", "inaccessible"}
 VARIABLES kind, phase, packageTree, receipt, aliases, targetCreated
 vars == <<kind, phase, packageTree, receipt, aliases, targetCreated>>
@@ -15,7 +16,8 @@ Init ==
 
 RejectExisting ==
     /\ phase = "inspect"
-    /\ (kind = "malformed" \/ (Preflight /\ kind \in Unusable))
+    /\ (kind = "malformed" \/ (Preflight /\ kind \in Unusable)
+        \/ (WritePreflight /\ kind = "readonly changed"))
     /\ phase' = "failed"
     /\ UNCHANGED <<kind, packageTree, receipt, aliases, targetCreated>>
 
@@ -23,6 +25,7 @@ Accept ==
     /\ phase = "inspect"
     /\ kind # "malformed"
     /\ (~Preflight \/ kind \notin Unusable)
+    /\ (~WritePreflight \/ kind # "readonly changed")
     /\ phase' = "materialize"
     /\ UNCHANGED <<kind, packageTree, receipt, aliases, targetCreated>>
 
@@ -35,7 +38,7 @@ ReplacePackages ==
 
 WriteLock ==
     /\ phase = "write lock"
-    /\ phase' = IF kind \in {"directory", "inaccessible"} THEN "failed" ELSE "write receipt"
+    /\ phase' = IF kind \in {"directory", "inaccessible", "readonly changed"} THEN "failed" ELSE "write receipt"
     /\ targetCreated' = (kind = "dangling")
     /\ UNCHANGED <<kind, packageTree, receipt, aliases>>
 

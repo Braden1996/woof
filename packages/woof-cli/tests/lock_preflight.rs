@@ -69,6 +69,20 @@ fn unusable_lock_path_does_not_replace_existing_install() {
     }
 
     fs::write(&lock, lock_bytes).expect("restore lock");
+    let original_permissions = fs::metadata(&lock).expect("lock metadata").permissions();
+    let mut readonly = original_permissions.clone();
+    readonly.set_readonly(true);
+    fs::set_permissions(&lock, readonly).expect("make lock read-only");
+    // Root or a filesystem that ignores the read-only flag cannot exercise this fixture.
+    if fs::OpenOptions::new().write(true).open(&lock).is_err() {
+        write_manifest("first");
+        let unchanged = install();
+        assert!(unchanged.status.success(), "unchanged read-only lock: {}", String::from_utf8_lossy(&unchanged.stderr));
+        write_manifest("second");
+        assert_install_is_untouched();
+        assert_eq!(fs::read(&lock).expect("read preserved lock"), receipt_bytes);
+    }
+    fs::set_permissions(&lock, original_permissions).expect("restore lock permissions");
     let output = install();
     assert!(output.status.success(), "repair and retry: {}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(fs::read(&package).expect("new package"), b"return 2\n");
