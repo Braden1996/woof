@@ -876,6 +876,71 @@ async fn distinct_top_level_aliases_for_one_package_fail_before_replacing_instal
 }
 
 #[tokio::test]
+async fn workspace_rejects_case_distinct_direct_aliases_before_install() {
+    let project = tempfile::tempdir().expect("project dir");
+    let store_dir = tempfile::tempdir().expect("store dir");
+    let store = Store::open(store_dir.path().to_path_buf()).expect("open store");
+    let options = InstallOptions { offline: true, ..InstallOptions::default() };
+    let root = project.path();
+    for (dir, value) in [("dep1", "return 1\n"), ("dep2", "return 2\n")] {
+        fs::create_dir(root.join(dir)).expect("dependency directory");
+        fs::write(root.join(dir).join("init.luau"), value).expect("module");
+    }
+    fs::create_dir(root.join("member")).expect("member directory");
+    fs::write(root.join("member/woof.toml"), "[package]\nname = \"member\"\n").expect("member manifest");
+    fs::write(
+        root.join("woof.toml"),
+        "[workspace]\nmembers = [\"member\"]\n[dependencies]\nKeep = { path = \"dep1\" }\n",
+    )
+    .expect("root manifest");
+    ops::install(root, &store, options).await.expect("install prior valid alias");
+    ops::check(root, &store).await.expect("verify prior install");
+    let paths = [
+        root.join(LOCKFILE_FILENAME),
+        root.join(PACKAGES_DIR_NAME).join(INSTALLED_LOCK_FILENAME),
+        root.join(".luaurc"),
+    ];
+    let before = paths.each_ref().map(|path| fs::read(path).expect("read prior metadata"));
+
+    for (root_alias, member_alias) in [("Lib", "lib"), ("lib", "Lib")] {
+        fs::write(
+            root.join("woof.toml"),
+            format!("[workspace]\nmembers = [\"member\"]\n[dependencies]\n{root_alias} = {{ path = \"dep1\" }}\n"),
+        )
+        .expect("conflicting root");
+        fs::write(
+            root.join("member/woof.toml"),
+            format!("[package]\nname = \"member\"\n[dependencies]\n{member_alias} = {{ path = \"../dep2\" }}\n"),
+        )
+        .expect("conflicting member");
+        let err = ops::install(root, &store, options).await.expect_err("case-insensitive aliases conflict");
+        assert!(
+            matches!(err, WoofError::ManifestInvalid { message, .. } if message.contains("Lib") && message.contains("lib") && message.contains("case-insensitive"))
+        );
+        assert_eq!(paths.each_ref().map(|path| fs::read(path).expect("read preserved metadata")), before);
+        assert_eq!(
+            fs::read_to_string(root.join("luau_packages/Keep/init.luau")).expect("read preserved module"),
+            "return 1\n"
+        );
+        assert!(!root.join("luau_packages/Lib").exists());
+        assert!(!root.join("luau_packages/lib").exists());
+    }
+
+    fs::write(
+        root.join("woof.toml"),
+        "[workspace]\nmembers = [\"member\"]\n[dependencies]\nKeep = { path = \"dep1\" }\n",
+    )
+    .expect("restore root alias");
+    fs::write(
+        root.join("member/woof.toml"),
+        "[package]\nname = \"member\"\n[dependencies]\nKeep = { path = \"../dep1\" }\n",
+    )
+    .expect("share exact alias");
+    ops::install(root, &store, options).await.expect("same spelling and source remain valid");
+    ops::check(root, &store).await.expect("verify shared alias");
+}
+
+#[tokio::test]
 async fn workspace_members_can_share_one_direct_alias() {
     let project = tempfile::tempdir().expect("project dir");
     let store_dir = tempfile::tempdir().expect("store dir");
