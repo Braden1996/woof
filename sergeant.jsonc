@@ -1,10 +1,17 @@
 {
   "$schema": "./.sergeant/schema.json",
-  "plugins": ["rust"],
-  "packages": ["packages/*"],
+  "plugins": ["rust", "actionlint", "shellcheck", "lychee"],
+  "workspace": { "packages": ["packages/*"] },
+  "lint": { "warnings": "error" },
   "unused": {
     "enabled": true,
-    "rules": { "testOnly": "error", "devOnly": "error" },
+    "rules": {
+      "dependencies": "error",
+      "units": "error",
+      "features": "error",
+      "testOnly": "error",
+      "devOnly": "error",
+    },
   },
   "rust": {
     "cache": "local",
@@ -12,6 +19,7 @@
   },
   "boundaries": {
     "noUnitCycles": true,
+    "enforcePublishable": true,
     "layers": [["@woof/woof-core"], ["@woof/woof-cli"]],
   },
 }

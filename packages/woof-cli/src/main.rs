@@ -1,3 +1,4 @@
+use std::io::{Write as _, stdout};
 use std::path::PathBuf;
 
 use anyhow::Result;
@@ -218,7 +219,7 @@ async fn dispatch(command: Commands, project_root: PathBuf, store_dir: Option<Pa
                 &project_root,
                 &InitOptions { name, kind: kind.into(), target: target.into(), workspace, force },
             )?;
-            println!("Initialized {}", path.display());
+            writeln!(stdout(), "Initialized {}", path.display())?;
         }
 
         Commands::Pack(args) => {
@@ -233,16 +234,16 @@ async fn dispatch(command: Commands, project_root: PathBuf, store_dir: Option<Pa
                     extra_artifacts: args.extra_artifact,
                 },
             )?;
-            println!("Packed {}", report.archive.display());
+            writeln!(stdout(), "Packed {}", report.archive.display())?;
             if let Some(path) = report.sha256sums {
-                println!("Wrote {}", path.display());
+                writeln!(stdout(), "Wrote {}", path.display())?;
             }
         }
 
         Commands::Lock { offline } => {
             let store = Store::open(store_path()?)?;
             let report = ops::lock(&project_root, &store, LockOptions { offline }).await?;
-            println!("Locked {} package(s) -> {}", report.package_count, report.lockfile_path.display());
+            writeln!(stdout(), "Locked {} package(s) -> {}", report.package_count, report.lockfile_path.display())?;
         }
 
         Commands::Install { frozen, offline, dry_run, link_mode } => {
@@ -252,7 +253,7 @@ async fn dispatch(command: Commands, project_root: PathBuf, store_dir: Option<Pa
         Commands::Check => {
             let store = Store::open(store_path()?)?;
             let report = ops::check(&project_root, &store).await?;
-            println!("OK: verified woof.lock and {} materialized package tree(s)", report.verified_packages);
+            writeln!(stdout(), "OK: verified woof.lock and {} materialized package tree(s)", report.verified_packages)?;
         }
 
         Commands::Lint { json } => run_lint(&project_root, json)?,
@@ -263,9 +264,13 @@ async fn dispatch(command: Commands, project_root: PathBuf, store_dir: Option<Pa
             let store = Store::open(store_path()?)?;
             let report = ops::clean(&project_root, &store)?;
             if report.removed_packages_dir {
-                println!("Cleaned luau_packages/ (pruned {} managed .luaurc alias(es))", report.pruned_aliases);
+                writeln!(
+                    stdout(),
+                    "Cleaned luau_packages/ (pruned {} managed .luaurc alias(es))",
+                    report.pruned_aliases
+                )?;
             } else {
-                println!("Nothing to clean (luau_packages/ not present)");
+                writeln!(stdout(), "Nothing to clean (luau_packages/ not present)")?;
             }
         }
 
@@ -275,9 +280,9 @@ async fn dispatch(command: Commands, project_root: PathBuf, store_dir: Option<Pa
             let store = Store::open(store_path()?)?;
             ops::nuke(&project_root, &store, nuke_store)?;
             if nuke_store {
-                println!("Nuked luau_packages/ and global CAS store ({})", store.root().display());
+                writeln!(stdout(), "Nuked luau_packages/ and global CAS store ({})", store.root().display())?;
             } else {
-                println!("Nuked luau_packages/ and managed .luaurc aliases");
+                writeln!(stdout(), "Nuked luau_packages/ and managed .luaurc aliases")?;
             }
         }
     }
@@ -297,19 +302,18 @@ async fn run_install(
     let report =
         ops::install(project_root, &store, InstallOptions { frozen, offline, dry_run, link_mode: link_mode.into() })
             .await?;
-    if report.dry_run {
-        println!(
-            "[dry-run] Would install {} package(s) ({} direct, {} .d.luau definition(s))",
-            report.package_count, report.direct_count, report.definition_count
-        );
-    } else {
-        println!(
-            "Installed {} package(s) ({} direct, {} .d.luau definition(s))",
-            report.package_count, report.direct_count, report.definition_count
-        );
-        if let Some(luaurc) = report.luaurc_updated {
-            println!("Synced aliases -> {}", luaurc.display());
-        }
+    let status = if report.dry_run { "[dry-run] Would install" } else { "Installed" };
+    writeln!(
+        stdout(),
+        "{status} {} package(s) ({} direct, {} .d.luau definition(s))",
+        report.package_count,
+        report.direct_count,
+        report.definition_count
+    )?;
+    if !report.dry_run
+        && let Some(luaurc) = report.luaurc_updated
+    {
+        writeln!(stdout(), "Synced aliases -> {}", luaurc.display())?;
     }
     Ok(())
 }
@@ -317,26 +321,27 @@ async fn run_install(
 fn run_lint(project_root: &std::path::Path, json: bool) -> Result<()> {
     let report = ops::lint(project_root)?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        writeln!(stdout(), "{}", serde_json::to_string_pretty(&report)?)?;
     } else if report.diagnostics.is_empty() {
-        println!("OK: linted {} manifest(s) with 0 issues", report.manifests_checked);
+        writeln!(stdout(), "OK: linted {} manifest(s) with 0 issues", report.manifests_checked)?;
     } else {
         for diag in &report.diagnostics {
             let sev = match diag.severity {
                 woof_core::lint::LintSeverity::Error => "error",
                 woof_core::lint::LintSeverity::Warning => "warning",
             };
-            println!("{}: [{}] {}: {}", diag.file, diag.rule, sev, diag.message);
+            writeln!(stdout(), "{}: [{}] {}: {}", diag.file, diag.rule, sev, diag.message)?;
             if let Some(hint) = &diag.hint {
-                println!("  hint: {hint}");
+                writeln!(stdout(), "  hint: {hint}")?;
             }
         }
-        println!(
+        writeln!(
+            stdout(),
             "Checked {} manifest(s): {} error(s), {} warning(s)",
             report.manifests_checked,
             report.error_count(),
             report.warning_count()
-        );
+        )?;
     }
     if report.error_count() > 0 {
         anyhow::bail!("woof lint found {} error(s)", report.error_count());
@@ -347,13 +352,13 @@ fn run_lint(project_root: &std::path::Path, json: bool) -> Result<()> {
 fn run_sync(project_root: &std::path::Path, check_only: bool) -> Result<()> {
     let report = ops::sync(project_root, check_only)?;
     if report.mismatches.is_empty() {
-        println!("OK: all workspace dependency versions are aligned");
+        writeln!(stdout(), "OK: all workspace dependency versions are aligned")?;
         return Ok(());
     }
     for mismatch in &report.mismatches {
-        println!("drift: {} -> {}", mismatch.repo, mismatch.target_tag);
+        writeln!(stdout(), "drift: {} -> {}", mismatch.repo, mismatch.target_tag)?;
         for entry in &mismatch.entries {
-            println!("  {} [{}].{} = {}", entry.file, entry.section, entry.alias, entry.current_tag);
+            writeln!(stdout(), "  {} [{}].{} = {}", entry.file, entry.section, entry.alias, entry.current_tag)?;
         }
     }
     if check_only {
@@ -362,12 +367,13 @@ fn run_sync(project_root: &std::path::Path, check_only: bool) -> Result<()> {
             report.mismatches.len()
         );
     }
-    println!(
+    writeln!(
+        stdout(),
         "Synced {} mismatch(es) across {} file(s): {}",
         report.mismatches.len(),
         report.updated_files.len(),
         report.updated_files.join(", ")
-    );
+    )?;
     Ok(())
 }
 
@@ -376,13 +382,17 @@ fn run_store(command: StoreCommands, store_dir: PathBuf) -> Result<()> {
         StoreCommands::Prune => {
             let store = Store::open(store_dir)?;
             let report = ops::store_prune(&store)?;
-            println!(
+            writeln!(
+                stdout(),
                 "Pruned {} blob(s), {} tree(s), {} stale ref(s) ({} bytes freed)",
-                report.removed_blobs, report.removed_trees, report.removed_stale_refs, report.bytes_freed
-            );
+                report.removed_blobs,
+                report.removed_trees,
+                report.removed_stale_refs,
+                report.bytes_freed
+            )?;
         }
         StoreCommands::Path => {
-            println!("{}", store_dir.display());
+            writeln!(stdout(), "{}", store_dir.display())?;
         }
     }
     Ok(())

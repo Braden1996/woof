@@ -32,7 +32,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: ci-${{ matrix.os }}
-      - uses: Braden1996/sergeant-releases/actions/setup@9f130f4f71af3327f8e5310354e810b94aa5a060 # v0.29.1
+      - uses: jdx/mise-action@d5574b52816a478f9d4e6529a3f6ff17a8a36785 # v5.2.8
+        if: matrix.os == 'ubuntu-24.04'
+        with:
+          cache: false
+          install_args: aqua:rhysd/actionlint aqua:koalaman/shellcheck aqua:lycheeverse/lychee
+      - uses: Braden1996/sergeant-releases/actions/setup@539953271a8cb28e50e8303c4bb644a1407f8d19 # v0.34.1
         if: matrix.os == 'ubuntu-24.04'
         with:
           seal-sysctl: "true"

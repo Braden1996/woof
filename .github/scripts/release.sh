@@ -21,11 +21,9 @@ if [ -n "$tag" ] && [ "$tag" != "v$version" ]; then
   exit 2
 fi
 
-case "$target" in
-  x86_64-pc-windows-msvc)
-    export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="-C target-feature=+crt-static"
-    ;;
-esac
+if [ "$target" = x86_64-pc-windows-msvc ]; then
+  export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="-C target-feature=+crt-static"
+fi
 
 cargo build --release --locked --package woof-cli --target "$target"
 
@@ -39,7 +37,8 @@ name="$(basename "$built")"
 cp "$built" "$work/$name"
 chmod 755 "$work/$name"
 COPYFILE_DISABLE=1 tar --format=ustar -czf "$archive" -C "$work" "$name"
-test "$(tar -tzf "$archive")" = "$name"
+entries="$(tar -tzf "$archive")"
+test "$entries" = "$name"
 mkdir "$work/extracted"
 tar -xzf "$archive" -C "$work/extracted"
 cmp "$built" "$work/extracted/$name"
@@ -54,9 +53,11 @@ fi
 case "$target" in
   *-windows-*) cp scripts/install.ps1 dist/install.ps1 ;;
   x86_64-unknown-linux-musl) cp scripts/install.sh dist/install.sh ;;
+  *) : ;;
 esac
 
-echo "release: built $archive ($(du -h "$archive" | cut -f1))"
+size="$(du -h "$archive" | cut -f1)"
+echo "release: built $archive ($size)"
 
 host_arch_os="$(rustc --version --verbose | sed -n 's/^host: //p' | cut -d- -f1,3)"
 target_arch_os="$(echo "$target" | cut -d- -f1,3)"
