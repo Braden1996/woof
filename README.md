@@ -6,7 +6,8 @@
 
 <p align="center">
   Pin GitHub release archives, raw <code>.d.luau</code> type definitions, and local workspace packages in <code>woof.toml</code>.<br>
-  Verify everything with SHA-256, cache once in a shared store, and link cleanly into <code>luau_packages/</code>.
+  Record exact versions in <code>woof.lock</code> and verify downloads with SHA-256.<br>
+  Woof hardlinks cached files where supported, runs no postinstall scripts and preserves your other <code>.luaurc</code> aliases.
 </p>
 
 <p align="center">
@@ -67,7 +68,7 @@ Pin through [mise](https://mise.jdx.dev/) (`mise.toml`):
 
 ```toml
 [tools]
-"github:Braden1996/woof" = "0.3.6"
+"github:Braden1996/woof" = "0.3.7"
 ```
 
 Or build from source with [Rust](https://rustup.rs) (1.90+):
