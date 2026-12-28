@@ -128,7 +128,7 @@ struct ResolverContext {
     frozen: bool,
     max_concurrency: usize,
     resolved_by_id: BTreeMap<String, ResolvedPackage>,
-    direct_alias_to_id: BTreeMap<String, String>,
+    direct_alias_to_id: BTreeMap<String, (String, String)>,
     checksum_cache: BTreeMap<String, BTreeMap<String, String>>,
 }
 
@@ -155,9 +155,18 @@ impl ResolverContext {
                 return Err(WoofError::DependencyCycle(cycle));
             }
 
-            // Direct alias conflict detection
+            // Direct aliases share one case-insensitive namespace across workspace members.
             if direct {
-                if let Some(existing_id) = self.direct_alias_to_id.get(alias) {
+                let key = alias.to_ascii_lowercase();
+                if let Some((previous_alias, existing_id)) = self.direct_alias_to_id.get(&key) {
+                    if previous_alias != alias {
+                        return Err(WoofError::ManifestInvalid {
+                            path: manifest_path,
+                            message: format!(
+                                "direct aliases '{previous_alias}' and '{alias}' differ only in case; Luau aliases are case-insensitive"
+                            ),
+                        });
+                    }
                     if existing_id != &pkg_id {
                         return Err(WoofError::DependencyConflict {
                             alias: alias.to_owned(),
@@ -166,7 +175,7 @@ impl ResolverContext {
                         });
                     }
                 } else {
-                    self.direct_alias_to_id.insert(alias.to_owned(), pkg_id.clone());
+                    self.direct_alias_to_id.insert(key, (alias.to_owned(), pkg_id.clone()));
                 }
             }
 

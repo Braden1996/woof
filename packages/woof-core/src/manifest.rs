@@ -256,8 +256,20 @@ impl Manifest {
             }
         }
 
+        // Luau normalizes require aliases to ASCII lowercase.
+        let mut alias_spellings = BTreeMap::new();
         for (alias, spec) in self.dependencies.iter().chain(self.dev_dependencies.iter()) {
             validate_alias(path, alias)?;
+            if let Some(previous) = alias_spellings.insert(alias.to_ascii_lowercase(), alias.as_str())
+                && previous != alias
+            {
+                return Err(WoofError::ManifestInvalid {
+                    path: path.to_path_buf(),
+                    message: format!(
+                        "dependency aliases '{previous}' and '{alias}' differ only in case; Luau aliases are case-insensitive"
+                    ),
+                });
+            }
             spec.validate(path, alias)?;
         }
 

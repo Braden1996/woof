@@ -239,6 +239,25 @@ fn manifest_rejects_hostile_aliases_paths_schemes_and_duplicates() {
 }
 
 #[test]
+fn manifest_rejects_aliases_that_differ_only_in_case() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let path = tmp.path().join("woof.toml");
+    for header in ["", "[dev-dependencies]\n"] {
+        fs::write(
+            &path,
+            format!(
+                "[package]\nname = \"p\"\n[dependencies]\nLib = {{ path = \"a\" }}\n{header}lib = {{ path = \"b\" }}\n"
+            ),
+        )
+        .expect("write manifest");
+        let err = Manifest::load(&path).expect_err("Luau cannot distinguish aliases by case");
+        assert!(
+            matches!(err, WoofError::ManifestInvalid { message, .. } if message.contains("Lib") && message.contains("lib") && message.contains("case-insensitive"))
+        );
+    }
+}
+
+#[test]
 fn sha256_and_checksums_parser_handle_malformed_and_adversarial_inputs() {
     normalize_sha256("").unwrap_err();
     normalize_sha256(&"a".repeat(63)).unwrap_err();
