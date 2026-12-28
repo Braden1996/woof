@@ -436,6 +436,12 @@ fn lint_cross_manifest_drift(occurrences: &[DepOccurrence], diagnostics: &mut Ve
             distinct_specs.insert((
                 occ.spec.subpath.clone(),
                 occ.spec.sha256.clone(),
+                match &occ.source {
+                    DependencySource::GithubMultiAsset { assets, .. } => Some(assets),
+                    DependencySource::GithubSingleAsset { .. }
+                    | DependencySource::Url { .. }
+                    | DependencySource::Path { .. } => None,
+                },
                 occ.spec.kind,
                 occ.spec.target,
                 occ.spec.strip_prefix,
@@ -458,7 +464,7 @@ fn lint_cross_manifest_drift(occurrences: &[DepOccurrence], diagnostics: &mut Ve
                 rule: "drift/spec".to_owned(),
                 severity: LintSeverity::Error,
                 message: format!(
-                    "alias '{alias}' has mismatched options (`subpath`/`sha256`/`kind`/`target`) across manifests ({})",
+                    "alias '{alias}' has mismatched options (`subpath`/`sha256`/`assets`/`kind`/`target`) across manifests ({})",
                     files.join(", ")
                 ),
                 hint: Some("keep dependency spec options identical across workspace members".to_owned()),

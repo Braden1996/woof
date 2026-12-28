@@ -64,3 +64,27 @@ fn sync_groups_a_normalized_base_and_lint_distinguishes_same_alias_on_distinct_h
     let out = String::from_utf8(result.stdout).expect("decode lint");
     assert!(!result.status.success() && out.contains("drift/alias-conflict"), "expected alias conflict: {out}");
 }
+
+#[test]
+fn lint_detects_conflicting_multi_asset_digests() {
+    let work = tempfile::tempdir().expect("create workspace");
+    let root = work.path();
+    let release = |digest: char| {
+        format!(
+            "[package]\nname = 'demo'\n[dependencies]\ndemo = {{ github = 'owner/repo', tag = 'v1.0.0', assets = {{ 'one.zip' = '{}', 'two.zip' = '{}' }} }}\n",
+            digest.to_string().repeat(64),
+            "c".repeat(64)
+        )
+    };
+    fs::write(root.join("woof.toml"), format!("[workspace]\nmembers = ['other']\n{}", release('a')))
+        .expect("write root manifest");
+    fs::create_dir(root.join("other")).expect("create member");
+    let member = root.join("other/woof.toml");
+    fs::write(&member, release('b')).expect("write conflicting member");
+    let result = woof(root, &["lint"]);
+    let out = String::from_utf8(result.stdout).expect("decode lint");
+    assert!(!result.status.success() && out.contains("drift/spec"), "expected asset digest drift: {out}");
+
+    fs::write(&member, release('A')).expect("write equivalent digest");
+    assert!(woof(root, &["lint"]).status.success(), "equivalent normalized digests should not drift");
+}
