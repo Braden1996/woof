@@ -135,3 +135,51 @@ fn check_validates_only_woof_managed_aliases_in_the_configured_root_file() {
     let out = run(&["check"]);
     assert!(out.status.success(), "check with syncing disabled: {}", String::from_utf8_lossy(&out.stderr));
 }
+
+#[test]
+fn nested_root_aliases_are_relative_to_the_config_file() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project = tmp.path().join("app");
+    let store = tmp.path().join("store");
+    let config_dir = project.join("src/nested");
+    fs::create_dir_all(&config_dir).expect("mkdir config");
+    let config = config_dir.join(".luaurc");
+    fs::write(&config, r#"{"languageMode":"strict","aliases":{"custom":"./local"}}"#).expect("write user config");
+    let lib = archive(tmp.path(), "lib", &[("init.luau", b"return 42\n")]);
+    fs::write(
+        project.join("woof.toml"),
+        format!("[package]\nname = \"app\"\n[dependencies]\nlib = {lib}\n[luaurc]\npath = \"src/nested/.luaurc\"\n"),
+    )
+    .expect("write manifest");
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_woof"))
+            .arg("--manifest-dir")
+            .arg(&project)
+            .arg("--store-dir")
+            .arg(&store)
+            .args(args)
+            .output()
+            .expect("run CLI")
+    };
+    let install = run(&["install", "--offline"]);
+    assert!(install.status.success(), "install: {}", String::from_utf8_lossy(&install.stderr));
+    let read_config =
+        || serde_json::from_slice::<serde_json::Value>(&fs::read(&config).expect("read config")).expect("parse config");
+    let mut value = read_config();
+    let target = value["aliases"]["lib"].as_str().expect("managed alias");
+    assert_eq!(target, "../../luau_packages/lib");
+    assert!(config_dir.join(target).join("init.luau").is_file());
+    assert_eq!(value["languageMode"], "strict");
+    assert_eq!(value["aliases"]["custom"], "./local");
+    let lock = woof_core::lockfile::Lockfile::load(&project.join("woof.lock")).expect("read lock");
+    assert_eq!(lock.managed_aliases()["lib"], "./luau_packages/lib");
+    assert!(run(&["check"]).status.success());
+    value["aliases"]["lib"] = serde_json::json!("./luau_packages/lib");
+    fs::write(&config, serde_json::to_vec(&value).expect("serialize drift")).expect("write drift");
+    let check = run(&["check"]);
+    assert!(!check.status.success());
+    assert!(String::from_utf8_lossy(&check.stderr).contains("../../luau_packages/lib"));
+    assert!(run(&["install", "--frozen", "--offline"]).status.success());
+    assert_eq!(read_config()["aliases"]["lib"], "../../luau_packages/lib");
+    assert!(run(&["check"]).status.success());
+}

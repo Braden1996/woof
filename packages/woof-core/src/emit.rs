@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -198,6 +198,7 @@ pub(crate) fn prepare_luaurc(
     }
 
     let luaurc_path = resolve_luaurc_path(project_root, config);
+    let new_aliases = luaurc_alias_targets(project_root, &luaurc_path, new_aliases)?;
     let mut root_obj = read_luaurc_object(&luaurc_path)?;
 
     // If `.luaurc` did not exist and there are no aliases to write, leave the repo clean.
@@ -219,7 +220,7 @@ pub(crate) fn prepare_luaurc(
 
     // Insert or update current woof-managed aliases.
     for (alias, target) in new_aliases {
-        aliases_map.insert(alias.clone(), Value::String(target.clone()));
+        aliases_map.insert(alias, Value::String(target));
     }
 
     let mut rendered = serde_json::to_string_pretty(&Value::Object(root_obj))
@@ -242,6 +243,13 @@ pub(crate) fn check_luaurc_aliases(
         return;
     }
     let path = resolve_luaurc_path(project_root, config);
+    let expected = match luaurc_alias_targets(project_root, &path, &expected) {
+        Ok(aliases) => aliases,
+        Err(err) => {
+            errors.push(err.to_string());
+            return;
+        }
+    };
     let root = match read_luaurc_object(&path) {
         Ok(root) => root,
         Err(err) => {
@@ -286,6 +294,61 @@ pub fn prune_luaurc_managed_aliases(
     rendered.push('\n');
     fs::write(&luaurc_path, rendered).map_err(|e| WoofError::io(&luaurc_path, e))?;
     Ok(())
+}
+
+fn absolute_lexical(path: &Path) -> Result<PathBuf> {
+    let absolute = std::path::absolute(path).map_err(|e| WoofError::io(path, e))?;
+    let mut normalized = PathBuf::new();
+    for component in absolute.components() {
+        match component {
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            Component::CurDir => {}
+            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => normalized.push(component.as_os_str()),
+        }
+    }
+    Ok(normalized)
+}
+
+// Lockfile and graph aliases are project-relative; Luau aliases are config-relative.
+fn luaurc_alias_targets(
+    project_root: &Path,
+    luaurc_path: &Path,
+    aliases: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>> {
+    if aliases.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let root = absolute_lexical(project_root)?;
+    let parent = absolute_lexical(luaurc_path.parent().unwrap_or(project_root))?;
+    let root_parts: Vec<_> = root.components().collect();
+    let parent_parts: Vec<_> = parent.components().collect();
+    let common = root_parts.iter().zip(&parent_parts).take_while(|(left, right)| left == right).count();
+
+    // When Windows drive prefixes differ, there is no relative path: Luau also accepts absolute aliases.
+    let mut base = if common == 0 { root.clone() } else { PathBuf::new() };
+    if common > 0 {
+        for _ in &parent_parts[common..] {
+            base.push("..");
+        }
+        for component in &root_parts[common..] {
+            base.push(component.as_os_str());
+        }
+    }
+    Ok(aliases
+        .iter()
+        .map(|(alias, target)| {
+            let path = if base.as_os_str().is_empty() {
+                target.clone()
+            } else {
+                let target = base.join(target.strip_prefix("./").unwrap_or(target));
+                let rendered = target.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/");
+                if target.is_absolute() || rendered.starts_with("../") { rendered } else { format!("./{rendered}") }
+            };
+            (alias.clone(), path)
+        })
+        .collect())
 }
 
 fn resolve_luaurc_path(project_root: &Path, config: &LuaurcConfig) -> PathBuf {
