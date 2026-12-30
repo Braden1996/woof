@@ -266,3 +266,61 @@ fn pack_requires_local_production_dependency_directories_in_the_archive() {
     assert_success(&woof(root, &with_dependency));
     assert!(zip_names(&root.join("dist/demo.zip")).contains(&"packages/shared/init.luau".to_owned()));
 }
+
+#[test]
+fn pack_requires_transitive_local_production_dependencies_in_the_archive() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path();
+    let project = root.join("project");
+    write(
+        &project,
+        "woof.toml",
+        "[package]\nname = 'demo'\nentry = 'src/init.luau'\n[dependencies]\nparent = { path = 'packages/parent' }\n",
+    );
+    write(&project, "src/init.luau", "return true");
+    write(
+        &project,
+        "packages/parent/woof.toml",
+        "[package]\nname = 'parent'\nentry = 'init.luau'\n[dependencies]\nchild = { path = '../child' }\n[dev-dependencies]\ntestlib = { path = '../testlib' }\n",
+    );
+    write(&project, "packages/parent/init.luau", "return true");
+    write(&project, "packages/child/init.luau", "return true");
+    write(root, "dist/demo.zip", "previous archive");
+    write(root, "dist/SHA256SUMS", "previous checksums");
+    let args = [
+        "-C",
+        "project",
+        "pack",
+        "--out",
+        "dist/demo.zip",
+        "--sha256sums",
+        "dist/SHA256SUMS",
+        "--include",
+        "packages/parent/woof.toml",
+        "--include",
+        "packages/parent/init.luau",
+    ];
+
+    let missing = woof(root, &args);
+    let stderr = String::from_utf8_lossy(&missing.stderr);
+    assert!(!missing.status.success(), "pack succeeded with missing transitive dependency: {stderr}");
+    assert!(stderr.contains("local dependency 'child'"), "wrong error: {stderr}");
+    assert_eq!(fs::read(root.join("dist/demo.zip")).expect("previous archive"), b"previous archive");
+    assert_eq!(fs::read(root.join("dist/SHA256SUMS")).expect("previous checksums"), b"previous checksums");
+
+    let complete = args.into_iter().chain(["--include", "packages/child/init.luau"]).collect::<Vec<_>>();
+    assert_success(&woof(root, &complete));
+    let archive = root.join("dist/demo.zip");
+    let url = format!("file://{}", archive.to_string_lossy().replace('\\', "/"));
+    let digest = sha256_file(&archive).expect("hash complete archive");
+    write(
+        root,
+        "consumer/woof.toml",
+        &format!("[package]\nname = 'consumer'\n[dependencies]\ndemo = {{ url = '{url}', sha256 = '{digest}' }}\n"),
+    );
+    assert_success(&woof(
+        root,
+        &["-C", "consumer", "--store-dir", "store", "install", "--offline", "--link-mode", "copy"],
+    ));
+    assert_success(&woof(root, &["-C", "consumer", "--store-dir", "store", "check"]));
+}

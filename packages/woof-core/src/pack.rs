@@ -1,6 +1,6 @@
 //! Deterministic release archives built from a package manifest.
 
-use std::collections::{BTreeMap, btree_map::Entry};
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::fs::{self, File};
@@ -269,14 +269,42 @@ fn stage_zip(path: &Path, files: &Files, manifest: &ReleaseManifest<'_>) -> Resu
 
 fn verify_local_dependencies(root: &Path, dependencies: &BTreeMap<String, DependencySpec>) -> Result<()> {
     let root = root.canonicalize().map_err(|e| WoofError::io(root, e))?;
-    for (alias, spec) in dependencies {
-        if let Some(path) = &spec.path
-            && !root.join(path).canonicalize().is_ok_and(|dir| dir.starts_with(&root) && dir.is_dir())
-        {
-            return Err(invalid(format!(
-                "local dependency '{alias}' points to '{path}', which is not a directory inside the packed archive; include its files at that path or use a release dependency"
-            )));
+    let mut pending = Vec::new();
+    let mut visited = BTreeSet::from([root.clone()]);
+    collect_local_dependency_dirs(&root, &root, dependencies, &mut pending)?;
+    while let Some(dir) = pending.pop() {
+        if !visited.insert(dir.clone()) {
+            continue;
         }
+        // Like resolution, inspect production edges of any bundled package manifest.
+        // Dev dependencies are not part of the released dependency graph.
+        let manifest_path = dir.join(MANIFEST_FILENAME);
+        if manifest_path.is_file() {
+            let manifest = Manifest::load(&manifest_path)?;
+            collect_local_dependency_dirs(&root, &dir, &manifest.dependencies, &mut pending)?;
+        }
+    }
+    Ok(())
+}
+
+fn collect_local_dependency_dirs(
+    root: &Path,
+    declaring_dir: &Path,
+    dependencies: &BTreeMap<String, DependencySpec>,
+    pending: &mut Vec<PathBuf>,
+) -> Result<()> {
+    for (alias, spec) in dependencies {
+        let Some(path) = &spec.path else { continue };
+        let Some(dir) =
+            declaring_dir.join(path).canonicalize().ok().filter(|dir| dir.starts_with(root) && dir.is_dir())
+        else {
+            let manifest_path = declaring_dir.strip_prefix(root).unwrap_or(declaring_dir).join(MANIFEST_FILENAME);
+            return Err(invalid(format!(
+                "local dependency '{alias}' declared in '{}' points to '{path}', which is not a directory inside the packed archive; include its files at that path or use a release dependency",
+                manifest_path.display()
+            )));
+        };
+        pending.push(dir);
     }
     Ok(())
 }
