@@ -121,3 +121,127 @@ fn prune_keeps_cache_when_a_live_project_cannot_be_inspected() {
     assert!(!blob.exists(), "prune can reclaim its blob");
     assert!(!tree.exists(), "prune can reclaim its tree");
 }
+
+#[test]
+fn lock_keeps_installed_archive_local_dependencies_live_until_reinstall() {
+    use std::io::{Cursor, Write as _};
+
+    use woof_core::hash::sha256_bytes;
+    use woof_core::lockfile::Lockfile;
+    use zip::write::SimpleFileOptions;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project = tmp.path().join("project");
+    fs::create_dir(&project).expect("make project");
+    let store = Store::open(tmp.path().join("store")).expect("open store");
+
+    let write_release = |version: &str, child: &str| {
+        let archive = tmp.path().join(format!("parent-{version}.zip"));
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (path, contents) in [
+            ("woof.toml", "[package]\nname = 'parent'\n[dependencies]\nchild = { path = 'child' }\n"),
+            ("init.luau", "return require('@child')\n"),
+            ("child/init.luau", child),
+        ] {
+            zip.start_file(path, SimpleFileOptions::default()).expect("start archive entry");
+            zip.write_all(contents.as_bytes()).expect("write archive entry");
+        }
+        let bytes = zip.finish().expect("finish archive").into_inner();
+        fs::write(&archive, &bytes).expect("write release archive");
+        let url = archive.to_string_lossy().replace('\\', "/");
+        let sha = sha256_bytes(&bytes);
+        fs::write(
+            project.join("woof.toml"),
+            format!("[package]\nname = 'app'\n[dependencies]\nparent = {{ url = 'file://{url}', sha256 = '{sha}' }}\n"),
+        )
+        .expect("write project manifest");
+    };
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_woof"))
+            .arg("--manifest-dir")
+            .arg(&project)
+            .arg("--store-dir")
+            .arg(store.root())
+            .args(args)
+            .output()
+            .expect("run woof");
+        assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+    };
+
+    write_release("1", "return 1\n");
+    run(&["install", "--offline"]);
+    run(&["check"]);
+    let lock_path = project.join("woof.lock");
+    let receipt = Lockfile::installed_lock_path(&project);
+    let original_receipt = fs::read(&receipt).expect("read installed receipt");
+    let old = Lockfile::load(&lock_path).expect("load old lockfile");
+    let old_parent = old.packages.iter().find(|pkg| pkg.alias == "parent").expect("parent package");
+    let old_tree = store.tree_path(&old_parent.tree_sha256);
+    let old_blob = store.blob_path(&old_parent.artifacts[0].sha256);
+    let child = project.join("luau_packages/parent/luau_packages/child/init.luau");
+    assert_eq!(fs::read_to_string(&child).expect("read installed child"), "return 1\n");
+
+    write_release("2", "return 2\n");
+    // Updating only the lockfile must not invalidate an existing linked installation.
+    run(&["lock", "--offline"]);
+    assert_ne!(fs::read(&lock_path).expect("read new lock"), original_receipt);
+    assert_eq!(fs::read(&receipt).expect("read unchanged receipt"), original_receipt);
+    run(&["store", "prune"]);
+    assert_eq!(fs::read_to_string(&child).expect("read installed child after prune"), "return 1\n");
+    assert!(old_tree.is_dir());
+    assert!(old_blob.is_file());
+
+    // A second lock-only selection supersedes the uninstalled intermediate.
+    let intermediate = Lockfile::load(&lock_path).expect("load intermediate lockfile");
+    let parent = intermediate.packages.iter().find(|pkg| pkg.alias == "parent").expect("intermediate parent");
+    let intermediate_tree = store.tree_path(&parent.tree_sha256);
+    let intermediate_blob = store.blob_path(&parent.artifacts[0].sha256);
+    write_release("3", "return 3\n");
+    run(&["lock", "--offline"]);
+    run(&["store", "prune"]);
+    assert!(old_tree.is_dir());
+    assert!(!intermediate_tree.exists());
+    assert!(!intermediate_blob.exists());
+
+    // Once install replaces the old receipt, the old generation can be reclaimed.
+    run(&["install", "--offline", "--frozen"]);
+    run(&["check"]);
+    run(&["store", "prune"]);
+    assert_eq!(fs::read_to_string(&child).expect("read updated installed child"), "return 3\n");
+    assert!(!old_tree.exists());
+    assert!(!old_blob.exists());
+}
+
+#[test]
+fn lock_rejects_invalid_installed_receipt_before_changing_project_lock() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project = tmp.path().join("project");
+    fs::create_dir(&project).expect("make project");
+    let store = Store::open(tmp.path().join("store")).expect("open store");
+    fs::write(project.join("woof.toml"), "[package]\nname = 'app'\n").expect("write project manifest");
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_woof"))
+            .arg("--manifest-dir")
+            .arg(&project)
+            .arg("--store-dir")
+            .arg(store.root())
+            .args(args)
+            .output()
+            .expect("run woof")
+    };
+    assert!(run(&["install", "--offline"]).status.success());
+    let lock_path = project.join("woof.lock");
+    let receipt = project.join("luau_packages/.woof.lock");
+    let previous = fs::read(&lock_path).expect("read previous lock");
+    fs::create_dir(project.join("child")).expect("create local dependency");
+    fs::write(project.join("child/init.luau"), "return 2\n").expect("write local dependency");
+    fs::write(project.join("woof.toml"), "[package]\nname = 'app'\n[dependencies]\nchild = { path = 'child' }\n")
+        .expect("change manifest");
+    fs::write(&receipt, "{").expect("simulate an invalid installed receipt");
+
+    let rejected = run(&["lock", "--offline"]);
+    assert!(!rejected.status.success(), "lock accepted an invalid receipt");
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains(".woof.lock"));
+    assert_eq!(fs::read(&lock_path).expect("read preserved lock"), previous);
+    assert_eq!(fs::read(&receipt).expect("read preserved receipt"), b"{");
+}

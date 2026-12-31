@@ -100,6 +100,14 @@ pub async fn lock(project_root: &Path, store: &Store, options: LockOptions) -> R
     let manifest = Manifest::load(&project_root.join(MANIFEST_FILENAME))?;
     let lock_path = project_root.join(LOCKFILE_FILENAME);
     Lockfile::validate_project_path_kind(&lock_path)?;
+    // A lock-only update leaves the previous installation in place. Its
+    // receipt may identify CAS trees still backing installed local path links.
+    let receipt_path = Lockfile::installed_lock_path(project_root);
+    let installed_lock = match fs::symlink_metadata(&receipt_path) {
+        Ok(_) => Some(Lockfile::load(&receipt_path)?),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => return Err(WoofError::io(&receipt_path, err)),
+    };
     let fetcher = Fetcher::new(store.clone(), options.offline)?;
 
     let resolution =
@@ -108,7 +116,7 @@ pub async fn lock(project_root: &Path, store: &Store, options: LockOptions) -> R
 
     resolution.lockfile.write(&lock_path)?;
 
-    let (blobs, trees) = collect_store_refs(&resolution.lockfile);
+    let (blobs, trees) = collect_store_refs(&resolution.lockfile, installed_lock.as_ref());
     store.register_project_ref(project_root, &blobs, &trees)?;
 
     Ok(LockReport { lockfile_path: lock_path, package_count: resolution.lockfile.packages.len() })
@@ -191,7 +199,7 @@ pub async fn install(project_root: &Path, store: &Store, options: InstallOptions
     let luaurc_updated = luaurc.map(PreparedLuaurc::write).transpose()?;
 
     // Register live CAS references for `woof store prune`.
-    let (blobs, trees) = collect_store_refs(&resolution.lockfile);
+    let (blobs, trees) = collect_store_refs(&resolution.lockfile, None);
     store.register_project_ref(project_root, &blobs, &trees)?;
 
     Ok(InstallReport {
@@ -388,10 +396,10 @@ pub fn nuke(project_root: &Path, store: &Store, include_store: bool) -> Result<(
     Ok(())
 }
 
-fn collect_store_refs(lockfile: &Lockfile) -> (Vec<String>, Vec<String>) {
+fn collect_store_refs(lockfile: &Lockfile, installed: Option<&Lockfile>) -> (Vec<String>, Vec<String>) {
     let mut blobs = Vec::new();
     let mut trees = Vec::new();
-    for pkg in &lockfile.packages {
+    for pkg in std::iter::once(lockfile).chain(installed).flat_map(|lock| &lock.packages) {
         if !pkg.artifacts.is_empty() {
             trees.push(pkg.tree_sha256.clone());
             for artifact in &pkg.artifacts {
