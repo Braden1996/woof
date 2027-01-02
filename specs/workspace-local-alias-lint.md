@@ -5,12 +5,12 @@ depends on its declaring manifest directory: two members can both write
 `path = "shared"` while referring to different sources, and `shared` and
 `../shared` can refer to exactly one source.
 
-| State | Transition | Rust implementation |
-| --- | --- | --- |
-| Loaded | Read each manifest's dependency declarations | `load_all_manifests`, `lint_single_manifest` |
-| Normalized | Compute the local directory identity | `lint_single_manifest` |
-| Linted | Group the same alias by its source key and report conflicts | `lint_cross_manifest_drift` |
-| Resolved | Resolve the actual dependency and reject if its alias already denotes another package ID | `compute_package_id`, `ResolverContext::resolve_edge` |
+| State      | Transition                                                                               | Rust implementation                                   |
+| ---------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| Loaded     | Read each manifest's dependency declarations                                             | `load_all_manifests`, `lint_single_manifest`          |
+| Normalized | Compute the local directory identity                                                     | `lint_single_manifest`                                |
+| Linted     | Group the same alias by its source key and report conflicts                              | `lint_cross_manifest_drift`                           |
+| Resolved   | Resolve the actual dependency and reject if its alias already denotes another package ID | `compute_package_id`, `ResolverContext::resolve_edge` |
 
 The model fixes the alias and chooses two valid declarations, each with a raw
 spelling and a canonical target. The original model compares spelling; the
