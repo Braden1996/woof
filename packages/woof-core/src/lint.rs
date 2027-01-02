@@ -290,19 +290,23 @@ fn lint_single_manifest(
         [("dependencies", &item.manifest.dependencies), ("dev-dependencies", &item.manifest.dev_dependencies)]
     {
         for (alias, spec) in map {
-            let source = spec.source(&manifest_path, alias)?;
+            let mut source = spec.source(&manifest_path, alias)?;
 
-            // Check local path exists.
-            if let DependencySource::Path { path } = &source
-                && !item.dir.join(path).is_dir()
-            {
-                diagnostics.push(LintDiagnostic {
-                    file: item.rel_file.clone(),
-                    rule: "config/missing-path".to_owned(),
-                    severity: LintSeverity::Error,
-                    message: format!("[{section}].{alias} path '{path}' does not exist on disk"),
-                    hint: None,
-                });
+            if let DependencySource::Path { path } = &mut source {
+                let dir = item.dir.join(path.as_str());
+                if !dir.is_dir() {
+                    diagnostics.push(LintDiagnostic {
+                        file: item.rel_file.clone(),
+                        rule: "config/missing-path".to_owned(),
+                        severity: LintSeverity::Error,
+                        message: format!("[{section}].{alias} path '{path}' does not exist on disk"),
+                        hint: None,
+                    });
+                }
+                // Compare the resolved directory, not the path spelling in each manifest.
+                // This is the same canonicalization used by the resolver for local package IDs.
+                let canonical = fs::canonicalize(&dir).unwrap_or(dir);
+                *path = canonical.to_string_lossy().into_owned();
             }
 
             lint_unpinned_hashes(&item.rel_file, section, alias, &source, diagnostics);
